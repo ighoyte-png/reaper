@@ -16,7 +16,22 @@ export function vapidPublicKey(): string | null {
   return key || null;
 }
 
-export async function ensurePushSubscription(): Promise<boolean> {
+/** Dedupe concurrent ensure calls (PwaProvider remount storms). */
+let ensureInflight: Promise<boolean> | null = null;
+/** Skip repeat POSTs for the same endpoint within this window. */
+let lastSyncedEndpoint: string | null = null;
+let lastSyncedAt = 0;
+const SYNC_TTL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Ensure the browser PushManager subscription exists and is upserted server-side.
+ * Cached + single-flight so store re-renders / SW re-register cannot spam
+ * `/api/notifications/subscribe` (was tens of thousands of invocations).
+ */
+export async function ensurePushSubscription(opts?: {
+  /** Bypass TTL (settings “enable on this device”). */
+  force?: boolean;
+}): Promise<boolean> {
   if (typeof window === "undefined") return false;
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
   if (typeof Notification === "undefined") return false;
@@ -25,33 +40,54 @@ export async function ensurePushSubscription(): Promise<boolean> {
   const publicKey = vapidPublicKey();
   if (!publicKey) return false;
 
-  try {
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
-      });
-    }
-    const json = sub.toJSON();
-    if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return false;
+  if (ensureInflight) return ensureInflight;
 
-    const res = await fetch("/api/notifications/subscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        endpoint: json.endpoint,
-        keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
-        userAgent: navigator.userAgent,
-      }),
-    });
-    return res.ok;
-  } catch (err) {
-    console.warn("ensurePushSubscription failed", err);
-    return false;
-  }
+  ensureInflight = (async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+        });
+      }
+      const json = sub.toJSON();
+      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return false;
+
+      const now = Date.now();
+      if (
+        !opts?.force &&
+        lastSyncedEndpoint === json.endpoint &&
+        now - lastSyncedAt < SYNC_TTL_MS
+      ) {
+        return true;
+      }
+
+      const res = await fetch("/api/notifications/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+          userAgent: navigator.userAgent,
+        }),
+      });
+      if (res.ok) {
+        lastSyncedEndpoint = json.endpoint;
+        lastSyncedAt = Date.now();
+      }
+      return res.ok;
+    } catch (err) {
+      console.warn("ensurePushSubscription failed", err);
+      return false;
+    } finally {
+      ensureInflight = null;
+    }
+  })();
+
+  return ensureInflight;
 }
 
 export type PushSubscriptionListItem = {
@@ -85,6 +121,10 @@ export async function revokePushSubscription(id: string): Promise<boolean> {
       `/api/notifications/subscribe?id=${encodeURIComponent(id)}`,
       { method: "DELETE", credentials: "same-origin" },
     );
+    if (res.ok) {
+      lastSyncedEndpoint = null;
+      lastSyncedAt = 0;
+    }
     return res.ok;
   } catch {
     return false;

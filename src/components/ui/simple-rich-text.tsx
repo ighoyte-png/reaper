@@ -35,7 +35,6 @@ import {
 } from "@/components/ui/custom-emoji-extension";
 import { useData } from "@/lib/data/store";
 import { organizationEmojiSrc } from "@/lib/domain/organization-emojis";
-import { ensureDesktopNotificationPermission } from "@/lib/desktop-notifications";
 import { Field, Modal, inputClass, ConfirmDialog } from "@/components/ui/form";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -1115,11 +1114,6 @@ export const SimpleRichTextEditor = forwardRef<
               }
             : undefined
         }
-        onFocusCapture={() => {
-          if (mentionPeople && mentionPeople.length > 0) {
-            void ensureDesktopNotificationPermission();
-          }
-        }}
       >
         <EditorContent editor={ed} />
       </div>

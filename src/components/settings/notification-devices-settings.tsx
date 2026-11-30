@@ -84,7 +84,7 @@ export function NotificationDevicesSettings() {
       const result = await ensureDesktopNotificationPermission();
       refreshPermission();
       if (result === "granted") {
-        const ok = await ensurePushSubscription();
+        const ok = await ensurePushSubscription({ force: true });
         await refreshSubs();
         push(
           ok
@@ -158,7 +158,7 @@ export function NotificationDevicesSettings() {
               void (async () => {
                 setBusy(true);
                 try {
-                  await ensurePushSubscription();
+                  await ensurePushSubscription({ force: true });
                   await refreshSubs();
                   push("This device subscribed for closed-app alerts", "success");
                 } finally {

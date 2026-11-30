@@ -140,6 +140,13 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
     [markNotificationFeedRead, mode],
   );
 
+  // Stable refs so SW register runs once — markNotificationFeedRead identity
+  // used to change every store render and re-POST /api/notifications/subscribe.
+  const markOsNotificationReadRef = useRef(markOsNotificationRead);
+  markOsNotificationReadRef.current = markOsNotificationRead;
+  const routerRef = useRef(router);
+  routerRef.current = router;
+
   useEffect(() => {
     setIsInstalled(isStandaloneDisplay());
   }, []);
@@ -165,13 +172,13 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
         typeof event.data?.notificationId === "string"
           ? event.data.notificationId
           : null;
-      markOsNotificationRead(notificationId);
-      if (href) navigateLaunchTarget(String(href), router);
+      markOsNotificationReadRef.current(notificationId);
+      if (href) navigateLaunchTarget(String(href), routerRef.current);
     };
     navigator.serviceWorker.addEventListener("message", onMessage);
     return () =>
       navigator.serviceWorker.removeEventListener("message", onMessage);
-  }, [router, markOsNotificationRead]);
+  }, []);
 
   // Cold start from OS toast (openWindow appended ?reaper_notif=).
   useEffect(() => {

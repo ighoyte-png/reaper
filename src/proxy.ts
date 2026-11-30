@@ -71,6 +71,8 @@ function skipSessionRefresh(pathname: string): boolean {
     return true;
   }
   if (pathname.startsWith("/api/accounts/invites/claim")) return true;
+  // Push subscribe authenticates in-route; skip cookie refresh on this hot path.
+  if (pathname.startsWith("/api/notifications/subscribe")) return true;
   return false;
 }
 
