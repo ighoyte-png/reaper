@@ -97,6 +97,11 @@ export async function uploadFileToR2(input: {
   }
   input.onProgress?.(100);
 
+  // Attached-file lists must refetch; inline images are not in that list.
+  if ((input.placement ?? "inline") === "attached") {
+    invalidateEntityFileAttachmentsList(input.entityType, input.entityId);
+  }
+
   return {
     attachmentId: presign.attachmentId,
     mimeType: presign.mimeType || file.type,
@@ -105,19 +110,99 @@ export async function uploadFileToR2(input: {
   };
 }
 
+/** Client cache for attached-file lists — stops remount storms from re-hitting the API. */
+export const ENTITY_FILE_LIST_CACHE_MS = 2 * 60 * 1000;
+
+const listCache = new Map<
+  string,
+  { items: EntityFileAttachment[]; expiresAt: number }
+>();
+const listInflight = new Map<string, Promise<EntityFileAttachment[]>>();
+
+function entityFileListKey(
+  entityType: AttachmentEntityType,
+  entityId: string,
+): string {
+  return `${entityType}:${entityId}`;
+}
+
+/** Drop a cached list so the next read refetches (after upload/delete/cleanup). */
+export function invalidateEntityFileAttachmentsList(
+  entityType: AttachmentEntityType,
+  entityId: string,
+): void {
+  const key = entityFileListKey(entityType, entityId);
+  listCache.delete(key);
+  listInflight.delete(key);
+}
+
+/** Drop any cached lists that include this attachment id. */
+export function invalidateEntityFileAttachmentsListsContaining(
+  attachmentId: string,
+): void {
+  const id = attachmentId.trim();
+  if (!id) return;
+  for (const [key, entry] of listCache) {
+    if (entry.items.some((a) => a.id === id)) {
+      listCache.delete(key);
+      listInflight.delete(key);
+    }
+  }
+}
+
+/** Seed from known local state (e.g. editor after upload) so sibling mounts skip refetch. */
+export function seedEntityFileAttachmentsList(
+  entityType: AttachmentEntityType,
+  entityId: string,
+  items: EntityFileAttachment[],
+  ttlMs: number = ENTITY_FILE_LIST_CACHE_MS,
+): void {
+  const key = entityFileListKey(entityType, entityId);
+  listCache.set(key, {
+    items: [...items],
+    expiresAt: Date.now() + ttlMs,
+  });
+}
+
 export async function listEntityFileAttachments(input: {
   entityType: AttachmentEntityType;
   entityId: string;
+  /** Bypass cache (rare — prefer invalidate + list). */
+  force?: boolean;
 }): Promise<EntityFileAttachment[]> {
-  const params = new URLSearchParams({
-    entityType: input.entityType,
-    entityId: input.entityId,
-    placement: "attached",
+  const key = entityFileListKey(input.entityType, input.entityId);
+  if (!input.force) {
+    const cached = listCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.items;
+    const existing = listInflight.get(key);
+    if (existing) return existing;
+  } else {
+    listCache.delete(key);
+    listInflight.delete(key);
+  }
+
+  const promise = (async () => {
+    const params = new URLSearchParams({
+      entityType: input.entityType,
+      entityId: input.entityId,
+      placement: "attached",
+    });
+    const res = await fetch(`/api/storage/list-entity?${params.toString()}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { attachments?: EntityFileAttachment[] };
+    const items = data.attachments ?? [];
+    // Only cache successful responses (empty list is valid).
+    listCache.set(key, {
+      items,
+      expiresAt: Date.now() + ENTITY_FILE_LIST_CACHE_MS,
+    });
+    return items;
+  })();
+
+  listInflight.set(key, promise);
+  return promise.finally(() => {
+    if (listInflight.get(key) === promise) listInflight.delete(key);
   });
-  const res = await fetch(`/api/storage/list-entity?${params.toString()}`);
-  if (!res.ok) return [];
-  const data = (await res.json()) as { attachments?: EntityFileAttachment[] };
-  return data.attachments ?? [];
 }
 
 export async function deleteAttachment(attachmentId: string): Promise<void> {
@@ -126,6 +211,8 @@ export async function deleteAttachment(attachmentId: string): Promise<void> {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error || "Failed to remove attachment");
   }
+  invalidateEntityFileAttachmentsListsContaining(attachmentId);
+  invalidateAttachmentDisplayUrl(attachmentId);
 }
 
 export function formatAttachmentSize(bytes: number): string {
@@ -315,6 +402,7 @@ export async function cleanupEntityAttachmentsClient(input: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
+  invalidateEntityFileAttachmentsList(input.entityType, input.entityId);
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     console.warn(

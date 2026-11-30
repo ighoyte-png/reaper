@@ -53,6 +53,7 @@ import {
   listEntityFileAttachments,
   notesHtmlAttachmentKey,
   resolveAttachmentDisplayUrl,
+  seedEntityFileAttachmentsList,
   uploadFileToR2,
 } from "@/lib/storage/client-upload";
 import type {
@@ -446,6 +447,12 @@ export const SimpleRichTextEditor = forwardRef<
               size_bytes: uploaded.sizeBytes,
             },
           ];
+          // Re-seed after upload invalidation so sibling mounts skip a refetch.
+          seedEntityFileAttachmentsList(
+            attachmentEntityType,
+            attachmentEntityId,
+            next,
+          );
           onFileAttachmentsChangeRef.current?.(next);
           return next;
         });
@@ -1143,13 +1150,31 @@ export const SimpleRichTextEditor = forwardRef<
             const id = pendingRemoveId;
             setPendingRemoveId(null);
             const prev = fileAttachments;
-            syncFileAttachments(prev.filter((a) => a.id !== id));
-            void deleteAttachment(id).catch((err) => {
-              syncFileAttachments(prev);
-              onAttachmentErrorRef.current?.(
-                err instanceof Error ? err.message : "Failed to remove file",
-              );
-            });
+            const next = prev.filter((a) => a.id !== id);
+            syncFileAttachments(next);
+            void deleteAttachment(id)
+              .then(() => {
+                if (attachmentEntityType && attachmentEntityId) {
+                  seedEntityFileAttachmentsList(
+                    attachmentEntityType,
+                    attachmentEntityId,
+                    next,
+                  );
+                }
+              })
+              .catch((err) => {
+                syncFileAttachments(prev);
+                if (attachmentEntityType && attachmentEntityId) {
+                  seedEntityFileAttachmentsList(
+                    attachmentEntityType,
+                    attachmentEntityId,
+                    prev,
+                  );
+                }
+                onAttachmentErrorRef.current?.(
+                  err instanceof Error ? err.message : "Failed to remove file",
+                );
+              });
           }}
         />
       ) : null}
