@@ -1279,7 +1279,7 @@ export function RichNotesHtml({
     prepareRichNotesDisplayHtml(html),
   );
   const [lightbox, setLightbox] = useState<ImageLightboxTarget | null>(null);
-  const hostRef = useRef<HTMLSpanElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const prepared = prepareRichNotesDisplayHtml(html);
@@ -1342,10 +1342,12 @@ export function RichNotesHtml({
   if (!displayHtml) return null;
   return (
     <>
-      <span
+      {/* div — not span: block tags (<p>, headings) inside a span are invalid
+          HTML and Chromium rewrites the tree, which breaks drag-selection. */}
+      <div
         ref={hostRef}
         className={cn(
-          "rich-notes block select-text leading-relaxed [&_a]:pointer-events-auto",
+          "rich-notes select-text leading-relaxed [&_a]:pointer-events-auto",
           "[&_img]:my-2 [&_img]:max-h-80 [&_img]:max-w-full [&_img]:cursor-zoom-in [&_img]:rounded-md",
           "[&_img.custom-emoji]:my-0 [&_img.custom-emoji]:inline [&_img.custom-emoji]:h-[1.25em] [&_img.custom-emoji]:w-[1.25em] [&_img.custom-emoji]:max-h-none [&_img.custom-emoji]:cursor-default [&_img.custom-emoji]:rounded-none [&_img.custom-emoji]:align-[-0.2em] [&_img.custom-emoji]:object-contain",
           "[&_img.rich-notes-img-pending]:cursor-default [&_img.rich-notes-img-pending]:min-h-32 [&_img.rich-notes-img-pending]:w-full [&_img.rich-notes-img-pending]:max-w-md [&_img.rich-notes-img-pending]:animate-pulse [&_img.rich-notes-img-pending]:object-cover [&_img.rich-notes-img-pending]:bg-[color-mix(in_srgb,var(--text-muted)_14%,transparent)]",

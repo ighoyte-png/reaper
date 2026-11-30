@@ -6137,19 +6137,9 @@ function CommentItem({
   );
   const showActions = isAuthor || canDelete;
   const isFocusedComment = ctx.focusCommentId === comment.id;
-  // While drag-selecting comment text, disable the absolute edit/delete
-  // overlay so opacity-0 buttons don't steal the selection mid-drag.
-  const [selectingText, setSelectingText] = useState(false);
-  useEffect(() => {
-    if (!selectingText) return;
-    const end = () => setSelectingText(false);
-    window.addEventListener("mouseup", end);
-    window.addEventListener("blur", end);
-    return () => {
-      window.removeEventListener("mouseup", end);
-      window.removeEventListener("blur", end);
-    };
-  }, [selectingText]);
+  // Disable edit/delete hit-testing during text drag without a React re-render
+  // (setState on mousedown remounts/shifts selection in Chromium).
+  const actionsRef = useRef<HTMLDivElement>(null);
 
   function startEdit() {
     setDraft(comment.body);
@@ -6286,7 +6276,16 @@ function CommentItem({
                   if ((e.target as HTMLElement | null)?.closest("button, a")) {
                     return;
                   }
-                  setSelectingText(true);
+                  const actions = actionsRef.current;
+                  if (!actions) return;
+                  actions.style.pointerEvents = "none";
+                  const end = () => {
+                    actions.style.pointerEvents = "";
+                    window.removeEventListener("mouseup", end);
+                    window.removeEventListener("blur", end);
+                  };
+                  window.addEventListener("mouseup", end);
+                  window.addEventListener("blur", end);
                 }}
               >
                 <RichNotesHtml html={comment.body} />
@@ -6301,15 +6300,12 @@ function CommentItem({
               <CommentReactions comment={comment} ctx={ctx} />
               {showActions ? (
                 <div
+                  ref={actionsRef}
                   className={cn(
                     "absolute bottom-3 right-3 flex items-center gap-0.5 transition-opacity group-focus-within:opacity-100",
-                    selectingText && "pointer-events-none",
                     ctx.isPhone
                       ? "opacity-100"
                       : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto",
-                    selectingText &&
-                      !ctx.isPhone &&
-                      "group-hover:pointer-events-none group-focus-within:pointer-events-none",
                   )}
                 >
                   {isAuthor ? (

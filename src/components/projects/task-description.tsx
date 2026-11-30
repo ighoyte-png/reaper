@@ -225,17 +225,7 @@ export function TaskDescriptionView({
       : TASK_DESCRIPTION_COLLAPSED_MAX_PX
     : undefined;
 
-  const [selectingText, setSelectingText] = useState(false);
-  useEffect(() => {
-    if (!selectingText) return;
-    const end = () => setSelectingText(false);
-    window.addEventListener("mouseup", end);
-    window.addEventListener("blur", end);
-    return () => {
-      window.removeEventListener("mouseup", end);
-      window.removeEventListener("blur", end);
-    };
-  }, [selectingText]);
+  const expandToggleWrapRef = useRef<HTMLDivElement>(null);
 
   function expandFromBody(e: MouseEvent | KeyboardEvent) {
     if (!showCollapsed) return;
@@ -283,7 +273,16 @@ export function TaskDescriptionView({
           }
           onMouseDown={(e) => {
             if (e.button !== 0) return;
-            setSelectingText(true);
+            const toggle = expandToggleWrapRef.current;
+            if (!toggle) return;
+            toggle.style.pointerEvents = "none";
+            const end = () => {
+              toggle.style.pointerEvents = "";
+              window.removeEventListener("mouseup", end);
+              window.removeEventListener("blur", end);
+            };
+            window.addEventListener("mouseup", end);
+            window.addEventListener("blur", end);
           }}
           onClick={showCollapsed ? expandFromBody : undefined}
           onKeyDown={
@@ -304,17 +303,15 @@ export function TaskDescriptionView({
           </div>
         </div>
         {exceeds ? (
-          <ExpandToggle
-            expanded={expanded}
-            onToggle={() => {
-              if (expanded) setExpandedState(false);
-              else setExpandedState(true);
-            }}
-            className={cn(
-              "absolute bottom-0.5 right-1 z-10",
-              selectingText && "pointer-events-none",
-            )}
-          />
+          <div ref={expandToggleWrapRef} className="absolute bottom-0.5 right-1 z-10">
+            <ExpandToggle
+              expanded={expanded}
+              onToggle={() => {
+                if (expanded) setExpandedState(false);
+                else setExpandedState(true);
+              }}
+            />
+          </div>
         ) : null}
       </div>
       {showAttachments ? (
@@ -358,22 +355,11 @@ export const TaskDescriptionEditor = forwardRef<
   // (sticky toolbar pins to the page scrollport). View expand state is a hint.
   const [expanded, setExpanded] = useState(true);
   const measureRef = useRef<HTMLDivElement>(null);
-  const [selectingText, setSelectingText] = useState(false);
+  const expandToggleWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (initialExpanded) setExpanded(true);
   }, [initialExpanded]);
-
-  useEffect(() => {
-    if (!selectingText) return;
-    const end = () => setSelectingText(false);
-    window.addEventListener("mouseup", end);
-    window.addEventListener("blur", end);
-    return () => {
-      window.removeEventListener("mouseup", end);
-      window.removeEventListener("blur", end);
-    };
-  }, [selectingText]);
 
   // Full unclipped height — not the collapsed editor viewport (which would
   // hide the +/− toggle until the user types).
@@ -399,7 +385,16 @@ export const TaskDescriptionEditor = forwardRef<
       onMouseDown={(e) => {
         if (e.button !== 0) return;
         if ((e.target as HTMLElement | null)?.closest("button, a")) return;
-        setSelectingText(true);
+        const toggle = expandToggleWrapRef.current;
+        if (!toggle) return;
+        toggle.style.pointerEvents = "none";
+        const end = () => {
+          toggle.style.pointerEvents = "";
+          window.removeEventListener("mouseup", end);
+          window.removeEventListener("blur", end);
+        };
+        window.addEventListener("mouseup", end);
+        window.addEventListener("blur", end);
       }}
     >
       <div
@@ -432,14 +427,12 @@ export const TaskDescriptionEditor = forwardRef<
         onAttachmentError={onAttachmentError}
       />
       {exceeds ? (
-        <ExpandToggle
-          expanded={expanded}
-          onToggle={() => setExpanded((v) => !v)}
-          className={cn(
-            "absolute bottom-0.5 right-1 z-10",
-            selectingText && "pointer-events-none",
-          )}
-        />
+        <div ref={expandToggleWrapRef} className="absolute bottom-0.5 right-1 z-10">
+          <ExpandToggle
+            expanded={expanded}
+            onToggle={() => setExpanded((v) => !v)}
+          />
+        </div>
       ) : null}
     </div>
   );
