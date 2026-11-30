@@ -4593,6 +4593,7 @@ export function ScheduleGrid() {
                   }
                   gridDragging={gridDragging}
                   sliceMode={sliceMode}
+                  showProjectTimelineMute={showProjectTimelineMute}
                   capacityGrain={capacityGrain}
                   scrollRef={scrollRef}
                   onToggleCollapsed={togglePersonCollapsed}
@@ -7277,6 +7278,7 @@ function personSectionPropsEqual(
     prev.selectedLeaveBlockId === next.selectedLeaveBlockId &&
     prev.gridDragging === next.gridDragging &&
     prev.sliceMode === next.sliceMode &&
+    prev.showProjectTimelineMute === next.showProjectTimelineMute &&
     prev.capacityGrain === next.capacityGrain
   );
 }
@@ -7329,6 +7331,8 @@ type PersonScheduleSectionProps = {
   selectedLeaveBlockId: string | null;
   gridDragging: boolean;
   sliceMode: boolean;
+  /** Busts memo when timeline mute overlay is toggled (drives mutedRanges in children). */
+  showProjectTimelineMute: boolean;
   capacityGrain: "week" | "day";
   scrollRef: RefObject<HTMLDivElement | null>;
   onToggleCollapsed: (personId: string) => void;
