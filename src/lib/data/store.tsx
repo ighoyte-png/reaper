@@ -1217,6 +1217,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const scheduleOrgInvalidateEmit = useCallback(() => {
+    // Emit only after the remote write succeeds so peer catch-up does not
+    // refetch before the row is committed (flash → disappear).
+    if (orgInvalidateEmitTimerRef.current != null) return;
+    orgInvalidateEmitTimerRef.current = setTimeout(
+      flushOrgInvalidateEmit,
+      ORG_INVALIDATE_DEBOUNCE_MS,
+    );
+  }, [flushOrgInvalidateEmit]);
+
   const noteLocalWrite = useCallback(
     (table: string, id: string, projectId?: string | null) => {
       if (!id) return;
@@ -1224,17 +1234,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         `${table}:${id}`,
         Date.now() + LOCAL_WRITE_TTL_MS,
       );
-      // Peers no longer get org postgres_changes — announce tables we touched.
+      // Queue invalidate; flushed after runRemote succeeds (not here).
       pendingOrgInvalidateTablesRef.current.add(table);
       if (projectId) pendingOrgInvalidateProjectsRef.current.add(projectId);
-      if (orgInvalidateEmitTimerRef.current == null) {
-        orgInvalidateEmitTimerRef.current = setTimeout(
-          flushOrgInvalidateEmit,
-          ORG_INVALIDATE_DEBOUNCE_MS,
-        );
-      }
     },
-    [flushOrgInvalidateEmit],
+    [],
   );
 
   const shouldIgnoreLocalEcho = useCallback(
@@ -1604,7 +1608,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
   catchUpProjectRealtimeDataRef.current = catchUpProjectRealtimeData;
 
   const runOrgInvalidateCatchUp = useCallback(
-    async (tables: string[], projectIds?: string[]) => {
+    async (
+      tables: string[],
+      projectIds?: string[],
+      opts?: {
+        /**
+         * When false (peer invalidate default), skip projects that already have
+         * project-live postgres_changes — avoids wiping rows that arrived live
+         * before a racing catch-up refetch.
+         */
+        refreshActiveProjectLive?: boolean;
+      },
+    ) => {
       if (mode !== "supabase") return;
       const client = supabaseRef.current;
       const snap = stateRef.current;
@@ -1613,6 +1628,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
       const tableSet = new Set(tables);
       lastOrgInvalidateCatchUpAtRef.current = Date.now();
+      const refreshActive = opts?.refreshActiveProjectLive === true;
 
       try {
         if (orgInvalidateNeedsSchedule(tableSet)) {
@@ -1639,18 +1655,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
 
         if (orgInvalidateNeedsProjectCatchUp(tableSet)) {
-          const ids = new Set<string>([
-            ...activeRealtimeProjectIdsRef.current,
-            ...(projectIds ?? []),
-          ]);
-          for (const t of snap.tasks) {
-            if (t.project_id) ids.add(t.project_id);
+          const live = new Set(activeRealtimeProjectIdsRef.current);
+          const ids = new Set<string>(projectIds ?? []);
+          if (refreshActive) {
+            for (const id of live) ids.add(id);
           }
-          for (const a of snap.assignments) {
-            if (a.project_id) ids.add(a.project_id);
-          }
+          const toFetch = refreshActive
+            ? [...ids]
+            : [...ids].filter((id) => !live.has(id));
           await Promise.all(
-            [...ids].map((id) => catchUpProjectRealtimeDataRef.current?.(id)),
+            toFetch.map((id) => catchUpProjectRealtimeDataRef.current?.(id)),
           );
         }
 
@@ -1815,7 +1829,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       "tasks",
     ];
     const projectIds = [...activeRealtimeProjectIdsRef.current];
-    await runOrgInvalidateCatchUp(tables, projectIds);
+    await runOrgInvalidateCatchUp(tables, projectIds, {
+      refreshActiveProjectLive: true,
+    });
   }, [runOrgInvalidateCatchUp]);
   runLightOrgCatchUpRef.current = runLightOrgCatchUp;
 
@@ -2366,6 +2382,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const runRemote = useCallback(async (fn: () => Promise<void>) => {
     try {
       await fn();
+      scheduleOrgInvalidateEmit();
     } catch (err) {
       console.error(err);
       const raw =
@@ -2392,13 +2409,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (client) await refreshSupabase(client);
       throw new Error(message);
     }
-  }, [refreshSupabase]);
+  }, [refreshSupabase, scheduleOrgInvalidateEmit]);
 
   /** Fire-and-forget remote write (errors still surface via authError). */
   const runRemoteSoft = useCallback(
     (fn: () => Promise<void>) => {
       void runRemote(fn).catch(() => {
-        /* authError already set */
+        /* authError already set — do not emit invalidate */
       });
     },
     [runRemote],
