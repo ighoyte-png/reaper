@@ -63,11 +63,14 @@ function skipSessionRefresh(pathname: string): boolean {
   // Public share APIs authenticate via token in the route, not cookies.
   if (pathname.startsWith("/api/share/")) return true;
   // Cron / secret-header drains authenticate themselves; skip cookie refresh.
-  if (pathname.startsWith("/api/addons/clickup/process-")) return true;
-  if (pathname.startsWith("/api/addons/clickup/webhook")) return true;
-  if (pathname.startsWith("/api/addons/clickup/ingest")) return true;
+  if (pathname.startsWith("/api/addons/clickup/")) return true;
   if (pathname.startsWith("/api/cron/")) return true;
   if (pathname.startsWith("/api/billing/stripe-webhook")) return true;
+  // Platform probe + invite claim authenticate in-route; no proxy getUser.
+  if (pathname === "/api/platform/me" || pathname.startsWith("/api/platform/me/")) {
+    return true;
+  }
+  if (pathname.startsWith("/api/accounts/invites/claim")) return true;
   return false;
 }
 

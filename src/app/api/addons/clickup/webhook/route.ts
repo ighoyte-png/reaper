@@ -1,4 +1,4 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import {
   enqueueInboundFromWebhook,
   processInbound,
@@ -48,17 +48,16 @@ function kickInboundDrain(request: Request, orgId: string) {
   const secret = process.env.CLICKUP_OUTBOX_SECRET?.trim();
   if (!secret) return;
   const url = `${drainOrigin(request)}/api/addons/clickup/process-inbound`;
-  const headers = {
-    "content-type": "application/json",
-    "x-clickup-outbox-secret": secret,
-  };
-  const body = JSON.stringify({ organization_id: orgId });
-  // Fire immediately (don't rely solely on after() — Hobby drops it often),
-  // and also schedule after() as a second chance once the response is sent.
-  void fetch(url, { method: "POST", headers, body }).catch(() => {});
-  after(() => {
-    void fetch(url, { method: "POST", headers, body }).catch(() => {});
-  });
+  // One kick only — immediate+after() used to double every webhook's drain
+  // and burn Active CPU under ClickUp bursts / delivery retries.
+  void fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-clickup-outbox-secret": secret,
+    },
+    body: JSON.stringify({ organization_id: orgId }),
+  }).catch(() => {});
 }
 
 function sleep(ms: number): Promise<void> {
@@ -115,11 +114,16 @@ export async function POST(request: Request) {
 
     const orgId = settings.organization_id;
 
-    await enqueueInboundFromWebhook({
+    const enqueued = await enqueueInboundFromWebhook({
       admin,
       orgId,
       payload,
     });
+
+    // Dedupe / ClickUp retries insert 0 rows — don't spawn another drain.
+    if (enqueued.inserted <= 0) {
+      return NextResponse.json({ ok: true, deduped: true });
+    }
 
     // Start the real drain in a separate invocation before any inline work.
     kickInboundDrain(request, orgId);

@@ -46,8 +46,8 @@ async function healAfterDrain(request: Request, admin: ReturnType<typeof createA
 
 /**
  * Drain pending ClickUp inbound webhook events for the caller's org.
- * Also probes webhook health (6h cooldown) so Hobby's daily cron isn't the
- * only path that can recreate a suspended hook.
+ * Browser/manual auth path also probes webhook health (6h cooldown).
+ * Secret/webhook kicks skip heal — cron + health UI cover that.
  */
 export async function POST(request: Request) {
   try {
@@ -68,8 +68,9 @@ export async function POST(request: Request) {
         );
       }
       const admin = createAdminClient();
+      // Webhook/secret kicks are high-frequency — drain only. Webhook heal
+      // lives on the daily cron (and manual health UI), not every event.
       const result = await processInbound(admin, body.organization_id, 40);
-      await healAfterDrain(request, admin);
       return NextResponse.json(result);
     }
 

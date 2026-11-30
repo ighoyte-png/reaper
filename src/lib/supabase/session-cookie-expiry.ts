@@ -1,7 +1,9 @@
 import type { NextRequest } from "next/server";
 
-/** Refresh when the access token expires within this window. */
-export const SESSION_REFRESH_MARGIN_SEC = 5 * 60;
+/** Refresh when the access token expires within this window.
+ * Keep tight — once inside the margin, every matched proxy request pays for
+ * getUser() (Fluid Active CPU). Client auth-js still refreshes on its own. */
+export const SESSION_REFRESH_MARGIN_SEC = 90;
 
 function decodeBase64UrlJson(value: string): unknown | null {
   try {
@@ -82,13 +84,15 @@ export function hasSupabaseAuthCookie(request: NextRequest): boolean {
 /**
  * Whether proxy should call getUser() to refresh cookies.
  * - No auth cookie → skip (nothing to refresh).
- * - Unreadable expiry → refresh (safe fallback).
+ * - Unreadable expiry → skip (do NOT refresh every request; that burned
+ *   Active CPU continuously when cookie parse failed). Client auth-js
+ *   refreshes; the next readable cookie will re-arm proxy refresh.
  * - Otherwise only when expiring within SESSION_REFRESH_MARGIN_SEC.
  */
 export function sessionNeedsRefresh(request: NextRequest): boolean {
   if (!hasSupabaseAuthCookie(request)) return false;
   const expiresAt = readAccessTokenExpiresAtUnix(request);
-  if (expiresAt == null) return true;
+  if (expiresAt == null) return false;
   const now = Math.floor(Date.now() / 1000);
   return expiresAt - now <= SESSION_REFRESH_MARGIN_SEC;
 }
