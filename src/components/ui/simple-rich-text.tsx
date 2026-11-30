@@ -58,12 +58,14 @@ import {
   type ImageLightboxTarget,
 } from "@/components/ui/image-lightbox";
 
-const editorContentClass = cn(
-  "min-h-[4.5rem] p-[15px] text-sm leading-relaxed text-[var(--text)] outline-none",
-  "[&_p]:m-0 [&_p+p]:mt-2",
-  "[&_h1]:m-0 [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:leading-snug",
-  "[&_h2]:m-0 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:leading-snug",
-  "[&_h3]:m-0 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:leading-snug",
+/** Shared prose spacing/sizes for the editor and read-only notes. */
+const richNotesProseClass = cn(
+  // +5px over prior mt-2 (8px) between consecutive paragraphs.
+  "[&_p]:m-0 [&_p+p]:mt-[13px]",
+  // ~30% larger than text-lg / text-base / text-sm.
+  "[&_h1]:m-0 [&_h1]:text-[1.4625rem] [&_h1]:font-semibold [&_h1]:leading-snug",
+  "[&_h2]:m-0 [&_h2]:text-[1.3rem] [&_h2]:font-semibold [&_h2]:leading-snug",
+  "[&_h3]:m-0 [&_h3]:text-[1.1375rem] [&_h3]:font-semibold [&_h3]:leading-snug",
   "[&_h1:not(:first-child)]:mt-3 [&_h2:not(:first-child)]:mt-2.5 [&_h3:not(:first-child)]:mt-2",
   "[&_h1+p]:mt-2 [&_h2+p]:mt-2 [&_h3+p]:mt-2",
   "[&_p+h1]:mt-3 [&_p+h2]:mt-2.5 [&_p+h3]:mt-2",
@@ -73,13 +75,18 @@ const editorContentClass = cn(
   "[&_li]:my-0.5 [&_li>p]:m-0",
   "[&_p+ul]:mt-2 [&_p+ol]:mt-2",
   "[&_ul+p]:mt-2 [&_ol+p]:mt-2",
-  "[&_a]:text-[var(--accent)] [&_a]:underline [&_a]:underline-offset-2",
   "[&_.mention]:rounded [&_.mention]:px-0.5 [&_.mention]:font-medium [&_.mention]:text-[var(--accent)]",
-  "[&_img]:my-2 [&_img]:cursor-zoom-in [&_img]:max-w-full [&_img]:rounded-md",
-  "[&_img.custom-emoji]:my-0 [&_img.custom-emoji]:inline [&_img.custom-emoji]:h-[1.25em] [&_img.custom-emoji]:w-[1.25em] [&_img.custom-emoji]:cursor-default [&_img.custom-emoji]:rounded-none [&_img.custom-emoji]:align-[-0.2em] [&_img.custom-emoji]:object-contain",
   "[&_code]:rounded [&_code]:bg-[var(--bg-elevated)] [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em]",
   "[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-[var(--bg-elevated)] [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:font-mono [&_pre]:text-[0.85em] [&_pre]:leading-relaxed",
   "[&_pre_code]:bg-transparent [&_pre_code]:p-0",
+);
+
+const editorContentClass = cn(
+  "min-h-[4.5rem] select-text p-[15px] text-sm leading-relaxed text-[var(--text)] outline-none",
+  richNotesProseClass,
+  "[&_a]:text-[var(--accent)] [&_a]:underline [&_a]:underline-offset-2",
+  "[&_img]:my-2 [&_img]:cursor-zoom-in [&_img]:max-w-full [&_img]:rounded-md",
+  "[&_img.custom-emoji]:my-0 [&_img.custom-emoji]:inline [&_img.custom-emoji]:h-[1.25em] [&_img.custom-emoji]:w-[1.25em] [&_img.custom-emoji]:cursor-default [&_img.custom-emoji]:rounded-none [&_img.custom-emoji]:align-[-0.2em] [&_img.custom-emoji]:object-contain",
 );
 
 /** Keep caret scroll inside the editor scroller — avoid yanking the page. */
@@ -1272,6 +1279,7 @@ export function RichNotesHtml({
     prepareRichNotesDisplayHtml(html),
   );
   const [lightbox, setLightbox] = useState<ImageLightboxTarget | null>(null);
+  const hostRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const prepared = prepareRichNotesDisplayHtml(html);
@@ -1280,13 +1288,9 @@ export function RichNotesHtml({
       return;
     }
     const ids = extractAttachmentIdsFromNotesHtml(prepared);
-    if (ids.length === 0) {
-      setDisplayHtml(prepared);
-      return;
-    }
-
-    // Paint placeholders immediately — never flash expired/broken signed URLs.
+    // Paint placeholders (or final HTML) immediately.
     setDisplayHtml(prepared);
+    if (ids.length === 0) return;
 
     let cancelled = false;
     void (async () => {
@@ -1298,29 +1302,36 @@ export function RichNotesHtml({
       );
       if (cancelled) return;
 
-      let next = prepared;
+      // Mutate img/link attrs in place so replacing signed URLs does not wipe
+      // the user's text selection (dangerouslySetInnerHTML would).
+      const host = hostRef.current;
+      if (!host) return;
       for (const [id, url] of resolved) {
         if (!url) continue;
-        const safeUrl = url.replace(/"/g, "&quot;");
-        const re = new RegExp(
-          `<img\\b([^>]*\\bdata-attachment-id=["']${id}["'][^>]*)>`,
-          "gi",
-        );
-        next = next.replace(re, (_match, attrs: string) => {
-          let nextAttrs = attrs
-            .replace(/\s*src=["'][^"']*["']/i, "")
-            .replace(/\s*class=["'][^"']*rich-notes-img-pending[^"']*["']/i, "")
-            .replace(/\s*class=["']\s*["']/i, "");
-          nextAttrs = `${nextAttrs} src="${safeUrl}"`.replace(/\s+/g, " ");
-          return `<img${nextAttrs}>`;
-        });
-        const linkRe = new RegExp(
-          `(<a[^>]*data-attachment-id=["']${id}["'][^>]*href=["'])[^"']*(["'])`,
-          "gi",
-        );
-        next = next.replace(linkRe, `$1${safeUrl}$2`);
+        const idLower = id.toLowerCase();
+        host
+          .querySelectorAll<HTMLImageElement>(`img[data-attachment-id]`)
+          .forEach((img) => {
+            if (String(img.getAttribute("data-attachment-id") ?? "").toLowerCase() !== idLower) {
+              return;
+            }
+            if (img.getAttribute("src") !== url) img.setAttribute("src", url);
+            img.classList.remove("rich-notes-img-pending");
+          });
+        host
+          .querySelectorAll<HTMLAnchorElement>(`a[data-attachment-id]`)
+          .forEach((anchor) => {
+            if (
+              String(anchor.getAttribute("data-attachment-id") ?? "").toLowerCase() !==
+              idLower
+            ) {
+              return;
+            }
+            if (anchor.getAttribute("href") !== url) {
+              anchor.setAttribute("href", url);
+            }
+          });
       }
-      setDisplayHtml((prev) => (prev === next ? prev : next));
     })();
 
     return () => {
@@ -1332,26 +1343,16 @@ export function RichNotesHtml({
   return (
     <>
       <span
+        ref={hostRef}
         className={cn(
-          "rich-notes block leading-relaxed [&_a]:pointer-events-auto",
+          "rich-notes block select-text leading-relaxed [&_a]:pointer-events-auto",
           "[&_img]:my-2 [&_img]:max-h-80 [&_img]:max-w-full [&_img]:cursor-zoom-in [&_img]:rounded-md",
           "[&_img.custom-emoji]:my-0 [&_img.custom-emoji]:inline [&_img.custom-emoji]:h-[1.25em] [&_img.custom-emoji]:w-[1.25em] [&_img.custom-emoji]:max-h-none [&_img.custom-emoji]:cursor-default [&_img.custom-emoji]:rounded-none [&_img.custom-emoji]:align-[-0.2em] [&_img.custom-emoji]:object-contain",
           "[&_img.rich-notes-img-pending]:cursor-default [&_img.rich-notes-img-pending]:min-h-32 [&_img.rich-notes-img-pending]:w-full [&_img.rich-notes-img-pending]:max-w-md [&_img.rich-notes-img-pending]:animate-pulse [&_img.rich-notes-img-pending]:object-cover [&_img.rich-notes-img-pending]:bg-[color-mix(in_srgb,var(--text-muted)_14%,transparent)]",
-          "[&_p]:m-0 [&_p+p]:mt-2",
-          "[&_h1]:m-0 [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:leading-snug",
-          "[&_h2]:m-0 [&_h2]:mt-2.5 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:leading-snug",
-          "[&_h3]:m-0 [&_h3]:mt-2 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:leading-snug",
-          "[&_h1+p]:mt-2 [&_h2+p]:mt-2 [&_h3+p]:mt-2",
-          "[&_p+h1]:mt-3 [&_p+h2]:mt-2.5 [&_p+h3]:mt-2",
-          "[&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-5",
-          "[&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-5",
-          "[&_li]:my-1 [&_li>p]:m-0",
-          "[&_p+ul]:mt-3 [&_p+ol]:mt-3",
-          "[&_ul+p]:mt-3 [&_ol+p]:mt-3",
-          "[&_.mention]:rounded [&_.mention]:px-0.5 [&_.mention]:font-medium [&_.mention]:text-[var(--accent)]",
-          "[&_code]:rounded [&_code]:bg-[var(--bg-elevated)] [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em]",
-          "[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-[var(--bg-elevated)] [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:font-mono [&_pre]:text-[0.85em] [&_pre]:leading-relaxed",
-          "[&_pre_code]:bg-transparent [&_pre_code]:p-0",
+          richNotesProseClass,
+          // Display notes keep slightly roomier list spacing than the editor.
+          "[&_ul]:my-3 [&_ol]:my-3 [&_li]:my-1 [&_p+ul]:mt-3 [&_p+ol]:mt-3 [&_ul+p]:mt-3 [&_ol+p]:mt-3",
+          "[&_h1]:mt-3 [&_h2]:mt-2.5 [&_h3]:mt-2",
           className,
         )}
         onClickCapture={(e) => {

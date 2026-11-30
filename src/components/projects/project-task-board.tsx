@@ -6131,6 +6131,19 @@ function CommentItem({
   );
   const showActions = isAuthor || canDelete;
   const isFocusedComment = ctx.focusCommentId === comment.id;
+  // While drag-selecting comment text, disable the absolute edit/delete
+  // overlay so opacity-0 buttons don't steal the selection mid-drag.
+  const [selectingText, setSelectingText] = useState(false);
+  useEffect(() => {
+    if (!selectingText) return;
+    const end = () => setSelectingText(false);
+    window.addEventListener("mouseup", end);
+    window.addEventListener("blur", end);
+    return () => {
+      window.removeEventListener("mouseup", end);
+      window.removeEventListener("blur", end);
+    };
+  }, [selectingText]);
 
   function startEdit() {
     setDraft(comment.body);
@@ -6260,7 +6273,16 @@ function CommentItem({
             </div>
           ) : (
             <>
-              <div className="leading-relaxed pr-14">
+              <div
+                className="leading-relaxed pr-14"
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return;
+                  if ((e.target as HTMLElement | null)?.closest("button, a")) {
+                    return;
+                  }
+                  setSelectingText(true);
+                }}
+              >
                 <RichNotesHtml html={comment.body} />
                 {ctx.mode === "supabase" ? (
                   <EntityFileAttachments
@@ -6275,9 +6297,13 @@ function CommentItem({
                 <div
                   className={cn(
                     "absolute bottom-3 right-3 flex items-center gap-0.5 transition-opacity group-focus-within:opacity-100",
+                    selectingText && "pointer-events-none",
                     ctx.isPhone
                       ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100",
+                      : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto",
+                    selectingText &&
+                      !ctx.isPhone &&
+                      "group-hover:pointer-events-none group-focus-within:pointer-events-none",
                   )}
                 >
                   {isAuthor ? (

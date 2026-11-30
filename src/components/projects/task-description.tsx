@@ -225,8 +225,25 @@ export function TaskDescriptionView({
       : TASK_DESCRIPTION_COLLAPSED_MAX_PX
     : undefined;
 
+  const [selectingText, setSelectingText] = useState(false);
+  useEffect(() => {
+    if (!selectingText) return;
+    const end = () => setSelectingText(false);
+    window.addEventListener("mouseup", end);
+    window.addEventListener("blur", end);
+    return () => {
+      window.removeEventListener("mouseup", end);
+      window.removeEventListener("blur", end);
+    };
+  }, [selectingText]);
+
   function expandFromBody(e: MouseEvent | KeyboardEvent) {
     if (!showCollapsed) return;
+    // Don't expand when the user was drag-selecting text to copy.
+    if (typeof window !== "undefined") {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && (sel.toString() || "").trim()) return;
+    }
     e.preventDefault();
     setExpandedState(true);
   }
@@ -234,10 +251,14 @@ export function TaskDescriptionView({
   return (
     <div className="space-y-2">
       <div className="relative w-full">
+        {/* Off-screen measure clone — must not overlap visible text or it
+            fights drag-selection / duplicates clipboard contents. */}
         <div
           ref={measureRef}
-          className="pointer-events-none absolute inset-x-0 top-0 -z-10 invisible select-none"
+          className="pointer-events-none absolute top-0 -z-10 w-full select-none"
+          style={{ left: "-10000px" }}
           aria-hidden
+          inert
         >
           <RichNotesHtml
             html={html}
@@ -260,6 +281,10 @@ export function TaskDescriptionView({
           aria-label={
             showCollapsed ? "Expand task description" : undefined
           }
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            setSelectingText(true);
+          }}
           onClick={showCollapsed ? expandFromBody : undefined}
           onKeyDown={
             showCollapsed
@@ -285,7 +310,10 @@ export function TaskDescriptionView({
               if (expanded) setExpandedState(false);
               else setExpandedState(true);
             }}
-            className="absolute bottom-0.5 right-1 z-10"
+            className={cn(
+              "absolute bottom-0.5 right-1 z-10",
+              selectingText && "pointer-events-none",
+            )}
           />
         ) : null}
       </div>
@@ -330,10 +358,22 @@ export const TaskDescriptionEditor = forwardRef<
   // (sticky toolbar pins to the page scrollport). View expand state is a hint.
   const [expanded, setExpanded] = useState(true);
   const measureRef = useRef<HTMLDivElement>(null);
+  const [selectingText, setSelectingText] = useState(false);
 
   useEffect(() => {
     if (initialExpanded) setExpanded(true);
   }, [initialExpanded]);
+
+  useEffect(() => {
+    if (!selectingText) return;
+    const end = () => setSelectingText(false);
+    window.addEventListener("mouseup", end);
+    window.addEventListener("blur", end);
+    return () => {
+      window.removeEventListener("mouseup", end);
+      window.removeEventListener("blur", end);
+    };
+  }, [selectingText]);
 
   // Full unclipped height — not the collapsed editor viewport (which would
   // hide the +/− toggle until the user types).
@@ -354,11 +394,20 @@ export const TaskDescriptionEditor = forwardRef<
     : TASK_DESCRIPTION_COLLAPSED_MAX_PX;
 
   return (
-    <div className="relative w-full">
+    <div
+      className="relative w-full"
+      onMouseDown={(e) => {
+        if (e.button !== 0) return;
+        if ((e.target as HTMLElement | null)?.closest("button, a")) return;
+        setSelectingText(true);
+      }}
+    >
       <div
         ref={measureRef}
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 invisible select-none"
+        className="pointer-events-none absolute top-0 -z-10 w-full select-none"
+        style={{ left: "-10000px" }}
         aria-hidden
+        inert
       >
         <RichNotesHtml
           html={value}
@@ -386,7 +435,10 @@ export const TaskDescriptionEditor = forwardRef<
         <ExpandToggle
           expanded={expanded}
           onToggle={() => setExpanded((v) => !v)}
-          className="absolute bottom-0.5 right-1 z-10"
+          className={cn(
+            "absolute bottom-0.5 right-1 z-10",
+            selectingText && "pointer-events-none",
+          )}
         />
       ) : null}
     </div>
