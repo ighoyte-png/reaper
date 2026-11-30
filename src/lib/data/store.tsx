@@ -112,6 +112,10 @@ import {
   loadProjectData,
   fetchMemberships,
   mapAssignment,
+  mapBulletin,
+  mapOrganizationEmoji,
+  mapPod,
+  mapPodMember,
   createAdditionalOrganization,
   rpcOrgForecast,
   rpcOrgTaskStats,
@@ -175,6 +179,20 @@ import {
 } from "@/lib/supabase/api";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  ORG_INVALIDATE_DEBOUNCE_MS,
+  ORG_INVALIDATE_EVENT,
+  ORG_INVALIDATE_SOFT_POLL_MS,
+  buildOrgInvalidatePayload,
+  orgInvalidateNeedsBulletins,
+  orgInvalidateNeedsEmojis,
+  orgInvalidateNeedsMentions,
+  orgInvalidateNeedsNotifications,
+  orgInvalidateNeedsPods,
+  orgInvalidateNeedsProjectCatchUp,
+  orgInvalidateNeedsSchedule,
+  parseOrgInvalidatePayload,
+} from "@/lib/realtime/org-invalidate";
 import { usePathname, useRouter } from "next/navigation";
 import { canManage, isAdmin, personForProfile } from "@/lib/auth/roles";
 import { workspacePathAfterSwitch } from "@/lib/domain/workspace-memberships";
@@ -1055,6 +1073,31 @@ export function DataProvider({ children }: { children: ReactNode }) {
     null,
   );
   const activeRealtimeProjectIdsRef = useRef<string[]>([]);
+  /** Tables/projects to announce via org-invalidate after local writes. */
+  const pendingOrgInvalidateTablesRef = useRef<Set<string>>(new Set());
+  const pendingOrgInvalidateProjectsRef = useRef<Set<string>>(new Set());
+  const orgInvalidateEmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  /** Peer invalidates waiting to be catch-up'd. */
+  const pendingPeerInvalidateTablesRef = useRef<Set<string>>(new Set());
+  const pendingPeerInvalidateProjectsRef = useRef<Set<string>>(new Set());
+  const peerInvalidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const lastOrgInvalidateCatchUpAtRef = useRef(0);
+  const ensureScheduleRangeRef = useRef<
+    | ((
+        startKey: string,
+        endKey: string,
+        projectId?: string | null,
+      ) => Promise<{ leaveDays: LeaveDay[]; assignments: Assignment[] } | void>)
+    | null
+  >(null);
+  const catchUpProjectRealtimeDataRef = useRef<
+    ((projectId: string) => Promise<void>) | null
+  >(null);
+  const runLightOrgCatchUpRef = useRef<(() => Promise<void>) | null>(null);
 
   const [orgTasksStatus, setOrgTasksStatus] = useState<
     "idle" | "loading" | "ready" | "error"
@@ -1145,13 +1188,54 @@ export function DataProvider({ children }: { children: ReactNode }) {
     ];
   }
 
-  const noteLocalWrite = useCallback((table: string, id: string) => {
-    if (!id) return;
-    localWritesRef.current.set(
-      `${table}:${id}`,
-      Date.now() + LOCAL_WRITE_TTL_MS,
-    );
+  const flushOrgInvalidateEmit = useCallback(() => {
+    orgInvalidateEmitTimerRef.current = null;
+    const tables = [...pendingOrgInvalidateTablesRef.current];
+    pendingOrgInvalidateTablesRef.current.clear();
+    const projectIds = [...pendingOrgInvalidateProjectsRef.current];
+    pendingOrgInvalidateProjectsRef.current.clear();
+    if (tables.length === 0) return;
+    const organizationId = stateRef.current.organization.id;
+    if (!organizationId) return;
+    const payload = buildOrgInvalidatePayload({
+      organizationId,
+      tables,
+      projectIds,
+    });
+    const channel = orgChannelRef.current;
+    if (channel && orgChannelReadyRef.current) {
+      void channel.send({
+        type: "broadcast",
+        event: ORG_INVALIDATE_EVENT,
+        payload,
+      });
+      return;
+    }
+    pendingOrgBroadcastsRef.current.push({
+      event: ORG_INVALIDATE_EVENT,
+      payload,
+    });
   }, []);
+
+  const noteLocalWrite = useCallback(
+    (table: string, id: string, projectId?: string | null) => {
+      if (!id) return;
+      localWritesRef.current.set(
+        `${table}:${id}`,
+        Date.now() + LOCAL_WRITE_TTL_MS,
+      );
+      // Peers no longer get org postgres_changes — announce tables we touched.
+      pendingOrgInvalidateTablesRef.current.add(table);
+      if (projectId) pendingOrgInvalidateProjectsRef.current.add(projectId);
+      if (orgInvalidateEmitTimerRef.current == null) {
+        orgInvalidateEmitTimerRef.current = setTimeout(
+          flushOrgInvalidateEmit,
+          ORG_INVALIDATE_DEBOUNCE_MS,
+        );
+      }
+    },
+    [flushOrgInvalidateEmit],
+  );
 
   const shouldIgnoreLocalEcho = useCallback(
     (table: string, id: string | null) => {
@@ -1517,6 +1601,223 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [mode, state.organization.id, shouldIgnoreLocalEcho],
   );
+  catchUpProjectRealtimeDataRef.current = catchUpProjectRealtimeData;
+
+  const runOrgInvalidateCatchUp = useCallback(
+    async (tables: string[], projectIds?: string[]) => {
+      if (mode !== "supabase") return;
+      const client = supabaseRef.current;
+      const snap = stateRef.current;
+      const organizationId = snap.organization.id;
+      if (!client || !organizationId || tables.length === 0) return;
+
+      const tableSet = new Set(tables);
+      lastOrgInvalidateCatchUpAtRef.current = Date.now();
+
+      try {
+        if (orgInvalidateNeedsSchedule(tableSet)) {
+          const loaded = scheduleRangeLoadedRef.current;
+          if (loaded) {
+            // Force reload of the visible schedule window.
+            scheduleRangeLoadedRef.current = null;
+            await ensureScheduleRangeRef.current?.(loaded.start, loaded.end);
+          }
+          if (tableSet.has("assignment_bound_tasks")) {
+            try {
+              const bound = await loadOrgAssignmentBoundTasks(
+                client,
+                organizationId,
+              );
+              setState((prev) => ({
+                ...prev,
+                assignment_bound_tasks: bound,
+              }));
+            } catch (err) {
+              console.warn("org-invalidate bound tasks catch-up failed", err);
+            }
+          }
+        }
+
+        if (orgInvalidateNeedsProjectCatchUp(tableSet)) {
+          const ids = new Set<string>([
+            ...activeRealtimeProjectIdsRef.current,
+            ...(projectIds ?? []),
+          ]);
+          for (const t of snap.tasks) {
+            if (t.project_id) ids.add(t.project_id);
+          }
+          for (const a of snap.assignments) {
+            if (a.project_id) ids.add(a.project_id);
+          }
+          await Promise.all(
+            [...ids].map((id) => catchUpProjectRealtimeDataRef.current?.(id)),
+          );
+        }
+
+        if (orgInvalidateNeedsNotifications(tableSet)) {
+          await refetchNotificationsRef.current?.();
+        }
+
+        if (orgInvalidateNeedsBulletins(tableSet)) {
+          const profileId = snap.sessionProfileId;
+          const [bulletinsRes, unreadsRes, dismissalsRes] = await Promise.all([
+            client.from("bulletins").select("*").eq("organization_id", organizationId),
+            profileId
+              ? client
+                  .from("bulletin_unreads")
+                  .select("bulletin_id")
+                  .eq("organization_id", organizationId)
+                  .eq("profile_id", profileId)
+              : Promise.resolve({ data: [] as { bulletin_id: unknown }[], error: null }),
+            profileId
+              ? client
+                  .from("bulletin_dismissals")
+                  .select("bulletin_id")
+                  .eq("organization_id", organizationId)
+                  .eq("profile_id", profileId)
+              : Promise.resolve({ data: [] as { bulletin_id: unknown }[], error: null }),
+          ]);
+          if (!bulletinsRes.error) {
+            const bulletins = (bulletinsRes.data ?? []).map((row) =>
+              mapBulletin(row as Record<string, unknown>),
+            );
+            const unread_bulletin_ids = (unreadsRes.data ?? [])
+              .map((row) => String((row as { bulletin_id: unknown }).bulletin_id))
+              .filter(Boolean);
+            const dismissed_bulletin_ids = (dismissalsRes.data ?? [])
+              .map((row) => String((row as { bulletin_id: unknown }).bulletin_id))
+              .filter(Boolean);
+            setState((prev) => ({
+              ...prev,
+              bulletins,
+              unread_bulletin_ids,
+              dismissed_bulletin_ids,
+            }));
+          }
+        }
+
+        if (orgInvalidateNeedsMentions(tableSet)) {
+          const sessionPersonId =
+            snap.people.find((p) => p.profile_id === snap.sessionProfileId)?.id ??
+            null;
+          const [mentionsRes, threadsRes, assignedRes] = await Promise.all([
+            client
+              .from("mention_unreads")
+              .select(
+                "comment_id, task_id, assignment_id, person_id, read_at, created_at",
+              )
+              .eq("organization_id", organizationId),
+            sessionPersonId
+              ? client
+                  .from("task_thread_unreads")
+                  .select("task_id, person_id")
+                  .eq("organization_id", organizationId)
+                  .eq("person_id", sessionPersonId)
+              : Promise.resolve({ data: [] as Record<string, unknown>[], error: null }),
+            sessionPersonId
+              ? client
+                  .from("task_assigned_unreads")
+                  .select("task_id, person_id")
+                  .eq("organization_id", organizationId)
+                  .eq("person_id", sessionPersonId)
+              : Promise.resolve({ data: [] as Record<string, unknown>[], error: null }),
+          ]);
+          setState((prev) => {
+            let next = { ...prev };
+            if (!mentionsRes.error && mentionsRes.data) {
+              next.unread_mentions = (mentionsRes.data as Record<string, unknown>[])
+                .map((row) => ({
+                  comment_id: row.comment_id != null ? String(row.comment_id) : null,
+                  task_id: row.task_id != null ? String(row.task_id) : null,
+                  assignment_id:
+                    row.assignment_id != null ? String(row.assignment_id) : null,
+                  person_id: String(row.person_id ?? ""),
+                  read_at: row.read_at != null ? String(row.read_at) : null,
+                  created_at:
+                    row.created_at != null ? String(row.created_at) : undefined,
+                }))
+                .filter((r) => r.person_id);
+            }
+            if (!threadsRes.error && threadsRes.data) {
+              next.unread_task_threads = (threadsRes.data as Record<string, unknown>[])
+                .map((row) => ({
+                  task_id: String(row.task_id ?? ""),
+                  person_id: String(row.person_id ?? ""),
+                }))
+                .filter((r) => r.task_id && r.person_id);
+            }
+            if (!assignedRes.error && assignedRes.data) {
+              next.unread_assigned_tasks = (
+                assignedRes.data as Record<string, unknown>[]
+              )
+                .map((row) => ({
+                  task_id: String(row.task_id ?? ""),
+                  person_id: String(row.person_id ?? ""),
+                }))
+                .filter((r) => r.task_id && r.person_id);
+            }
+            return next;
+          });
+        }
+
+        if (orgInvalidateNeedsPods(tableSet)) {
+          const [podsRes, membersRes] = await Promise.all([
+            client.from("pods").select("*").eq("organization_id", organizationId),
+            client
+              .from("pod_members")
+              .select("*")
+              .eq("organization_id", organizationId),
+          ]);
+          if (!podsRes.error && !membersRes.error) {
+            setState((prev) => ({
+              ...prev,
+              pods: (podsRes.data ?? []).map((row) =>
+                mapPod(row as Record<string, unknown>),
+              ),
+              pod_members: (membersRes.data ?? []).map((row) =>
+                mapPodMember(row as Record<string, unknown>),
+              ),
+            }));
+          }
+        }
+
+        if (orgInvalidateNeedsEmojis(tableSet)) {
+          const emojisRes = await client
+            .from("organization_emojis")
+            .select("*")
+            .eq("organization_id", organizationId)
+            .order("name", { ascending: true });
+          if (!emojisRes.error) {
+            setState((prev) => ({
+              ...prev,
+              organization_emojis: (emojisRes.data ?? []).map((row) =>
+                mapOrganizationEmoji(row as Record<string, unknown>),
+              ),
+            }));
+          }
+        }
+      } catch (err) {
+        console.warn("org-invalidate catch-up failed", err);
+      }
+    },
+    [mode],
+  );
+
+  const runLightOrgCatchUp = useCallback(async () => {
+    const tables = [
+      "notifications",
+      "bulletin_unreads",
+      "mention_unreads",
+      "task_thread_unreads",
+      "task_assigned_unreads",
+      "assignments",
+      "leave_days",
+      "tasks",
+    ];
+    const projectIds = [...activeRealtimeProjectIdsRef.current];
+    await runOrgInvalidateCatchUp(tables, projectIds);
+  }, [runOrgInvalidateCatchUp]);
+  runLightOrgCatchUpRef.current = runLightOrgCatchUp;
 
   const flushPendingRealtime = useCallback(() => {
     realtimeFlushTimerRef.current = null;
@@ -1778,181 +2079,38 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const organizationId = state.organization.id;
     if (!client || !organizationId) return;
 
+    const schedulePeerInvalidate = () => {
+      if (peerInvalidateTimerRef.current != null) return;
+      peerInvalidateTimerRef.current = setTimeout(() => {
+        peerInvalidateTimerRef.current = null;
+        const tables = [...pendingPeerInvalidateTablesRef.current];
+        pendingPeerInvalidateTablesRef.current.clear();
+        const projectIds = [...pendingPeerInvalidateProjectsRef.current];
+        pendingPeerInvalidateProjectsRef.current.clear();
+        if (tables.length === 0) return;
+        void runOrgInvalidateCatchUp(tables, projectIds);
+      }, ORG_INVALIDATE_DEBOUNCE_MS);
+    };
+
     const orgChannel = client
       .channel(`org-live:${organizationId}`, {
         config: { broadcast: { self: false } },
       })
       .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "assignments",
-          filter: `organization_id=eq.${organizationId}`,
+        "broadcast",
+        { event: ORG_INVALIDATE_EVENT },
+        ({ payload }) => {
+          const detail = parseOrgInvalidatePayload(payload);
+          if (!detail) return;
+          if (detail.organizationId !== organizationId) return;
+          for (const t of detail.tables) {
+            pendingPeerInvalidateTablesRef.current.add(t);
+          }
+          for (const id of detail.projectIds ?? []) {
+            pendingPeerInvalidateProjectsRef.current.add(id);
+          }
+          schedulePeerInvalidate();
         },
-        enqueueRealtimeChange("assignments"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "assignment_bound_tasks",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("assignment_bound_tasks"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "leave_days",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("leave_days"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "bulletins",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("bulletins"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "bulletin_unreads",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("bulletin_unreads"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "mention_unreads",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("mention_unreads"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "task_thread_unreads",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("task_thread_unreads"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "task_assigned_unreads",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("task_assigned_unreads"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: state.sessionProfileId
-            ? `recipient_profile_id=eq.${state.sessionProfileId}`
-            : `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("notifications"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "bulletin_dismissals",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("bulletin_dismissals"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "task_comments",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("task_comments"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "tasks",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("tasks"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "task_comment_mentions",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("task_comment_mentions"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "task_comment_reactions",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("task_comment_reactions"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "pods",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("pods"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "pod_members",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("pod_members"),
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "organization_emojis",
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        enqueueRealtimeChange("organization_emojis"),
       )
       .on(
         "broadcast",
@@ -2041,17 +2199,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
         clearTimeout(realtimeFlushTimerRef.current);
         realtimeFlushTimerRef.current = null;
       }
+      if (peerInvalidateTimerRef.current) {
+        clearTimeout(peerInvalidateTimerRef.current);
+        peerInvalidateTimerRef.current = null;
+      }
+      if (orgInvalidateEmitTimerRef.current) {
+        clearTimeout(orgInvalidateEmitTimerRef.current);
+        orgInvalidateEmitTimerRef.current = null;
+      }
       orgChannelReadyRef.current = false;
       orgChannelRef.current = null;
       void client.removeChannel(orgChannel);
     };
-  }, [
-    mode,
-    ready,
-    state.organization.id,
-    state.sessionProfileId,
-    enqueueRealtimeChange,
-  ]);
+  }, [mode, ready, state.organization.id, runOrgInvalidateCatchUp]);
 
   // Project task traffic: add/remove channels without tearing down the org channel.
   useEffect(() => {
@@ -2139,18 +2299,45 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, [mode, ready, state.organization.id]);
 
-  // Soft heal for notifications only when returning to the tab.
-  // Full project catch-up runs on channel SUBSCRIBED (connect/reconnect), not
-  // on every focus — that was a large idle Supabase cost for 1–2 users.
+  // Soft heal on tab focus + 60s poll while visible (missed invalidates / non-Reaper SQL).
   useEffect(() => {
     if (mode !== "supabase" || !ready) return;
+    const lightCatchUp = () => {
+      void runLightOrgCatchUpRef.current?.();
+    };
     const onVisibility = () => {
       if (document.visibilityState !== "visible") return;
-      void refetchNotificationsRef.current?.();
+      lightCatchUp();
     };
     document.addEventListener("visibilitychange", onVisibility);
+
+    let pollId: ReturnType<typeof setInterval> | null = null;
+    const armPoll = () => {
+      if (pollId != null) return;
+      pollId = setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        // Skip if we just caught up from an invalidate.
+        if (Date.now() - lastOrgInvalidateCatchUpAtRef.current < 15_000) return;
+        lightCatchUp();
+      }, ORG_INVALIDATE_SOFT_POLL_MS);
+    };
+    const clearPoll = () => {
+      if (pollId != null) {
+        clearInterval(pollId);
+        pollId = null;
+      }
+    };
+    const onVisForPoll = () => {
+      if (document.visibilityState === "visible") armPoll();
+      else clearPoll();
+    };
+    onVisForPoll();
+    document.addEventListener("visibilitychange", onVisForPoll);
+
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", onVisForPoll);
+      clearPoll();
     };
   }, [mode, ready]);
 
@@ -3058,6 +3245,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [mode, state.organization.id],
   );
+  ensureScheduleRangeRef.current = ensureScheduleRange;
 
   const setActiveRealtimeProjectIds = useCallback((projectIds: string[]) => {
     setActiveRealtimeProjectIdsState((prev) => {
@@ -5532,9 +5720,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         });
         if (!applied) return;
         if (mode === "supabase" && supabaseRef.current) {
-          noteLocalWrite("task_lists", listId);
+          noteLocalWrite("task_lists", listId, targetProjectId);
           for (const taskId of movedTaskIds) {
-            noteLocalWrite("tasks", taskId);
+            noteLocalWrite("tasks", taskId, targetProjectId);
           }
           runRemoteSoft(() =>
             moveTaskListRow(supabaseRef.current!, listId, targetProjectId),
@@ -5782,10 +5970,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
           });
         }
         if (mode === "supabase" && supabaseRef.current) {
-          noteLocalWrite("tasks", row.id);
-          noteLocalWrite("mention_unreads", `task:${row.id}`);
+          noteLocalWrite("tasks", row.id, row.project_id);
+          noteLocalWrite("mention_unreads", `task:${row.id}`, row.project_id);
           if (shouldNotifyAssignee) {
-            noteLocalWrite("task_assigned_unreads", row.id);
+            noteLocalWrite("task_assigned_unreads", row.id, row.project_id);
           }
           runRemoteSoft(async () => {
             await upsertTaskRow(supabaseRef.current!, row);
@@ -6056,9 +6244,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
           };
         });
         if (mode === "supabase" && supabaseRef.current) {
-          noteLocalWrite("tasks", id);
+          const deletedTask = state.tasks.find((t) => t.id === id);
+          noteLocalWrite("tasks", id, deletedTask?.project_id);
           for (const a of assignmentNotePatches) {
-            noteLocalWrite("assignments", a.id);
+            noteLocalWrite("assignments", a.id, a.project_id);
             runRemoteSoft(() =>
               upsertAssignmentRow(supabaseRef.current!, a),
             );
@@ -6197,9 +6386,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
           };
         });
         if (mode === "supabase" && supabaseRef.current) {
-          noteLocalWrite("task_comments", row.id);
-          noteLocalWrite("task_comment_mentions", row.id);
-          noteLocalWrite("mention_unreads", row.id);
+          const commentProjectId = state.tasks.find(
+            (t) => t.id === row.task_id,
+          )?.project_id;
+          noteLocalWrite("task_comments", row.id, commentProjectId);
+          noteLocalWrite("task_comment_mentions", row.id, commentProjectId);
+          noteLocalWrite("mention_unreads", row.id, commentProjectId);
           runRemoteSoft(() =>
             upsertTaskCommentRow(supabaseRef.current!, row),
           );

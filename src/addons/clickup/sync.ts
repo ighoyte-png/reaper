@@ -25,6 +25,7 @@ import {
 } from "@/addons/clickup/db";
 import type { ClickUpLinkEntityType } from "@/addons/clickup/types";
 import { isAddonAllowed } from "@/lib/accounts/addons";
+import { broadcastOrgInvalidate } from "@/lib/server/org-invalidate";
 import {
   notesToDescription,
   normalizeDescription,
@@ -892,6 +893,7 @@ export async function reconcileProject(args: {
     errors: [],
     finished_at: new Date().toISOString(),
   };
+  let pulledLocalTaskStatus = false;
 
   const { data: project, error: pErr } = await admin
     .from("projects")
@@ -1092,6 +1094,7 @@ export async function reconcileProject(args: {
                 .eq("id", workingTask.id)
                 .eq("organization_id", orgId);
               if (statusErr) throw new Error(statusErr.message);
+              pulledLocalTaskStatus = true;
               workingTask = {
                 ...workingTask,
                 status: cuStatus as TaskStatus,
@@ -1245,6 +1248,14 @@ export async function reconcileProject(args: {
       updated_at: summary.finished_at,
     })
     .eq("organization_id", orgId);
+
+  if (pulledLocalTaskStatus) {
+    void broadcastOrgInvalidate(
+      orgId,
+      ["tasks", "notifications", "bulletins", "bulletin_unreads"],
+      { projectIds: [projectId] },
+    );
+  }
 
   return summary;
 }

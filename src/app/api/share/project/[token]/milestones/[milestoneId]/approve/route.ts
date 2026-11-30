@@ -8,6 +8,7 @@ import {
   upsertBulletinRow,
   upsertMilestoneRow,
 } from "@/lib/supabase/api";
+import { broadcastOrgInvalidate } from "@/lib/server/org-invalidate";
 import {
   approvalContactsMatch,
   milestoneApprovalBulletinTitle,
@@ -234,6 +235,14 @@ export async function POST(request: Request, { params }: Params) {
         organization_id: String(project.organization_id),
       })),
     );
+    void broadcastOrgInvalidate(String(project.organization_id), [
+      "bulletins",
+      "bulletin_unreads",
+      "milestones",
+      "notifications",
+    ], {
+      projectIds: [String(project.id)],
+    });
 
     try {
       const { emitAndPushNotifications } = await import(

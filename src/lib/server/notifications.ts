@@ -5,6 +5,7 @@ import {
   type EmitNotificationInput,
   type NotificationRow,
 } from "@/lib/domain/notifications";
+import { broadcastOrgInvalidate } from "@/lib/server/org-invalidate";
 import webpush from "web-push";
 
 function vapidConfigured(): boolean {
@@ -176,6 +177,7 @@ export async function emitAndPushNotifications(
         pushFailed: push.failed,
       }),
     );
+    void broadcastOrgInvalidate(input.organizationId, ["notifications"]);
   }
   return { ids, ...push };
 }

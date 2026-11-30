@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth/roles";
 import { requireManagerApiAccess } from "@/lib/api/require-manager";
 import { DELETED_USER_LABEL } from "@/lib/domain/people";
+import { broadcastOrgInvalidate } from "@/lib/server/org-invalidate";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -242,6 +243,14 @@ export async function DELETE(request: Request, context: RouteContext) {
         authDeleted = true;
       }
     }
+
+    void broadcastOrgInvalidate(caller.organization_id, [
+      "tasks",
+      "assignments",
+      "leave_days",
+      "pods",
+      "pod_members",
+    ]);
 
     return NextResponse.json({
       ok: true,

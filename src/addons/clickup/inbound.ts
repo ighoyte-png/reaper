@@ -36,6 +36,7 @@ import type {
 } from "@/addons/clickup/types";
 import { normalizeStatusMap } from "@/addons/clickup/types";
 import { isAddonAllowed } from "@/lib/accounts/addons";
+import { broadcastOrgInvalidate } from "@/lib/server/org-invalidate";
 
 const ECHO_WINDOW_MS = 60_000;
 
@@ -1041,6 +1042,22 @@ export async function pruneCommentsDeletedInClickUp(args: {
     await deleteLink(admin, orgId, "comment", reaperId);
     removed += 1;
   }
+  if (removed > 0) {
+    const { data: taskRow } = await admin
+      .from("tasks")
+      .select("project_id")
+      .eq("id", taskLink.reaper_id)
+      .maybeSingle();
+    const projectId =
+      taskRow && typeof (taskRow as { project_id?: unknown }).project_id === "string"
+        ? String((taskRow as { project_id: string }).project_id)
+        : null;
+    void broadcastOrgInvalidate(
+      orgId,
+      ["task_comments", "task_thread_unreads", "notifications"],
+      projectId ? { projectIds: [projectId] } : undefined,
+    );
+  }
   return removed;
 }
 
@@ -1562,6 +1579,17 @@ export async function processInbound(
 
   if (processed + ignored > 0 && errors.length === 0) {
     await upsertSettings(admin, orgId, { last_webhook_error: null });
+  }
+
+  if (processed > 0) {
+    void broadcastOrgInvalidate(orgId, [
+      "tasks",
+      "task_comments",
+      "task_thread_unreads",
+      "notifications",
+      "bulletins",
+      "bulletin_unreads",
+    ]);
   }
 
   return { processed, ignored, errors };
