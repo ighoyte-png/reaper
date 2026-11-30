@@ -1289,23 +1289,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
       });
     }
 
-    // Claim workspace invites before bootstrap / workspace load. Auth invite
+    // Claim invites only when the user has no membership yet. Auth invite
     // emails often land on set-password (losing the accept token); without this,
     // invitees get a new pending org instead of joining the invited workspace.
-    try {
-      await fetch("/api/accounts/invites/claim", { method: "POST" });
-    } catch {
-      /* non-fatal */
+    // Skipping for existing members avoids a service-role POST on every refresh.
+    let membership = existingMembership;
+    if (!membership) {
+      try {
+        await fetch("/api/accounts/invites/claim", { method: "POST" });
+      } catch {
+        /* non-fatal */
+      }
+      const { data: membershipAfterClaim } = await client
+        .from("organization_memberships")
+        .select("organization_id")
+        .eq("user_id", user.id)
+        .limit(1)
+        .maybeSingle();
+      membership = membershipAfterClaim;
     }
 
-    const { data: membershipAfterClaim } = await client
-      .from("organization_memberships")
-      .select("organization_id")
-      .eq("user_id", user.id)
-      .limit(1)
-      .maybeSingle();
-
-    if (membershipAfterClaim || existingMembership) {
+    if (membership) {
       setPlatformOnly(false);
       setAwaitingWorkspaceSetup(false);
       const workspace = await fetchWorkspace(client, user.id);
@@ -1380,19 +1384,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const client = createClient();
         supabaseRef.current = client;
 
-        const {
-          data: { session },
-        } = await client.auth.getSession();
-
-        if (!cancelled) {
-          if (session?.user) {
-            await refreshSupabase(client);
-          } else {
-            setState(emptySupabaseState());
-          }
-          setReady(true);
-        }
-
+        // Single source of truth: INITIAL_SESSION fires when the listener
+        // attaches (with the current session if any). Avoids a sequential
+        // getSession→refresh + INITIAL_SESSION→refresh double workspace load.
         const {
           data: { subscription },
         } = client.auth.onAuthStateChange(async (event, nextSession) => {
@@ -1405,6 +1399,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
             setAwaitingWorkspaceSetup(false);
             setSessionEmail(null);
             setState(emptySupabaseState());
+            if (event === "INITIAL_SESSION" || event === "SIGNED_OUT") {
+              setReady(true);
+            }
             return;
           }
           // Token refresh must not reload the whole workspace (periodic freezes).
@@ -1419,6 +1416,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
                   ? err.message
                   : "Failed to load workspace. Did you run 002_bootstrap.sql?",
               );
+            } finally {
+              if (!cancelled) setReady(true);
             }
           }
         });
