@@ -313,7 +313,10 @@ type BoardCtx = {
   /** Remove deep-link highlight (clears ?task= / ?comment= from the URL). */
   clearFocusTask: () => void;
   /** Clear deep-link highlight when interacting with a different task. */
-  clearFocusIfOtherTask: (taskId: string) => void;
+  clearFocusIfOtherTask: (
+    taskId: string,
+    e?: { target: EventTarget | null },
+  ) => void;
   /** Phone: list reorder stays off; task drag uses long-press TouchSensor. */
   allowDrag: boolean;
   /** Phone: which list has reorder armed (null = none). */
@@ -646,8 +649,18 @@ export function ProjectTaskBoard({
   }
 
   /** Drop deep-link highlight when the user works on a different task. */
-  function clearFocusIfOtherTask(taskId: string) {
-    if (focusTaskId && focusTaskId !== taskId) clearFocusTask();
+  function clearFocusIfOtherTask(
+    taskId: string,
+    e?: { target: EventTarget | null },
+  ) {
+    if (!focusTaskId || focusTaskId === taskId) return;
+    // Don't clear on text-selection / rich-notes interaction — pointerdown
+    // clears used to re-render mid-drag and kill comment copy selection.
+    const el = e?.target instanceof Element ? e.target : null;
+    if (el?.closest(".rich-notes, [contenteditable='true']")) return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && (sel.toString() || "").trim()) return;
+    clearFocusTask();
   }
   const project = state.projects.find((p) => p.id === projectId);
   const viewAs = useViewAsOptional();
@@ -4909,7 +4922,7 @@ function TaskDividerRow({ task, ctx }: { task: Task; ctx: BoardCtx }) {
         isExiting && "pointer-events-none",
         isEntering && "task-row-entering",
       )}
-      onPointerDownCapture={() => ctx.clearFocusIfOtherTask(task.id)}
+      onClickCapture={(e) => ctx.clearFocusIfOtherTask(task.id, e)}
     >
       <div
         ref={setNodeRef}
@@ -5322,7 +5335,7 @@ function TaskRow({
         isExiting && "pointer-events-none",
         isEntering && "task-row-entering",
       )}
-      onPointerDownCapture={() => ctx.clearFocusIfOtherTask(task.id)}
+      onClickCapture={(e) => ctx.clearFocusIfOtherTask(task.id, e)}
     >
       {depth > 0 ? (
         <span

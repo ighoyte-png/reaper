@@ -1,6 +1,15 @@
 "use client";
 
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  forwardRef,
+  memo,
+} from "react";
 import { createPortal } from "react-dom";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
@@ -1262,7 +1271,43 @@ function ToolbarButton({
   );
 }
 
-export function RichNotesHtml({
+function applyAttachmentUrlsInHost(
+  host: HTMLElement,
+  urls: Map<string, string>,
+) {
+  if (urls.size === 0) return;
+  for (const [id, url] of urls) {
+    const idLower = id.toLowerCase();
+    host.querySelectorAll<HTMLImageElement>("img[data-attachment-id]").forEach((img) => {
+      if (
+        String(img.getAttribute("data-attachment-id") ?? "").toLowerCase() !==
+        idLower
+      ) {
+        return;
+      }
+      if (img.getAttribute("src") !== url) img.setAttribute("src", url);
+      img.classList.remove("rich-notes-img-pending");
+    });
+    host.querySelectorAll<HTMLAnchorElement>("a[data-attachment-id]").forEach((anchor) => {
+      if (
+        String(anchor.getAttribute("data-attachment-id") ?? "").toLowerCase() !==
+        idLower
+      ) {
+        return;
+      }
+      if (anchor.getAttribute("href") !== url) {
+        anchor.setAttribute("href", url);
+      }
+    });
+  }
+}
+
+/**
+ * Read-only rich notes. Owns innerHTML via layout effect so React 19 does not
+ * reassign DOM on every parent re-render (new `{ __html }` object identity
+ * would wipe in-progress text selection).
+ */
+export const RichNotesHtml = memo(function RichNotesHtml({
   html,
   className,
 }: {
@@ -1274,17 +1319,23 @@ export function RichNotesHtml({
   );
   const [lightbox, setLightbox] = useState<ImageLightboxTarget | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const lastAppliedRef = useRef<string | null>(null);
+  const resolvedUrlsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     const prepared = prepareRichNotesDisplayHtml(html);
     if (!prepared) {
+      resolvedUrlsRef.current = new Map();
       setDisplayHtml("");
       return;
     }
     const ids = extractAttachmentIdsFromNotesHtml(prepared);
     // Paint placeholders (or final HTML) immediately.
     setDisplayHtml(prepared);
-    if (ids.length === 0) return;
+    if (ids.length === 0) {
+      resolvedUrlsRef.current = new Map();
+      return;
+    }
 
     let cancelled = false;
     void (async () => {
@@ -1296,42 +1347,35 @@ export function RichNotesHtml({
       );
       if (cancelled) return;
 
-      // Mutate img/link attrs in place so replacing signed URLs does not wipe
-      // the user's text selection (dangerouslySetInnerHTML would).
-      const host = hostRef.current;
-      if (!host) return;
+      const urls = new Map<string, string>();
       for (const [id, url] of resolved) {
-        if (!url) continue;
-        const idLower = id.toLowerCase();
-        host
-          .querySelectorAll<HTMLImageElement>(`img[data-attachment-id]`)
-          .forEach((img) => {
-            if (String(img.getAttribute("data-attachment-id") ?? "").toLowerCase() !== idLower) {
-              return;
-            }
-            if (img.getAttribute("src") !== url) img.setAttribute("src", url);
-            img.classList.remove("rich-notes-img-pending");
-          });
-        host
-          .querySelectorAll<HTMLAnchorElement>(`a[data-attachment-id]`)
-          .forEach((anchor) => {
-            if (
-              String(anchor.getAttribute("data-attachment-id") ?? "").toLowerCase() !==
-              idLower
-            ) {
-              return;
-            }
-            if (anchor.getAttribute("href") !== url) {
-              anchor.setAttribute("href", url);
-            }
-          });
+        if (url) urls.set(id, url);
       }
+      resolvedUrlsRef.current = urls;
+      // Mutate in place so signed URLs do not require rewriting displayHtml
+      // (which would reset selection).
+      const host = hostRef.current;
+      if (host) applyAttachmentUrlsInHost(host, urls);
     })();
 
     return () => {
       cancelled = true;
     };
   }, [html]);
+
+  // Apply HTML only when the string changes — never on unrelated re-renders.
+  useLayoutEffect(() => {
+    if (!displayHtml) {
+      lastAppliedRef.current = null;
+      return;
+    }
+    const host = hostRef.current;
+    if (!host) return;
+    if (displayHtml === lastAppliedRef.current) return;
+    host.innerHTML = displayHtml;
+    lastAppliedRef.current = displayHtml;
+    applyAttachmentUrlsInHost(host, resolvedUrlsRef.current);
+  }, [displayHtml]);
 
   if (!displayHtml) return null;
   return (
@@ -1342,6 +1386,7 @@ export function RichNotesHtml({
         ref={hostRef}
         className={cn(
           "rich-notes select-text leading-relaxed [&_a]:pointer-events-auto",
+          "[&_a]:[-webkit-user-drag:none] [&_img]:[-webkit-user-drag:none]",
           "[&_img]:my-2 [&_img]:max-h-80 [&_img]:max-w-full [&_img]:cursor-zoom-in [&_img]:rounded-md",
           "[&_img.custom-emoji]:my-0 [&_img.custom-emoji]:inline [&_img.custom-emoji]:h-[1.25em] [&_img.custom-emoji]:w-[1.25em] [&_img.custom-emoji]:max-h-none [&_img.custom-emoji]:cursor-default [&_img.custom-emoji]:rounded-none [&_img.custom-emoji]:align-[-0.2em] [&_img.custom-emoji]:object-contain",
           "[&_img.rich-notes-img-pending]:cursor-default [&_img.rich-notes-img-pending]:min-h-32 [&_img.rich-notes-img-pending]:w-full [&_img.rich-notes-img-pending]:max-w-md [&_img.rich-notes-img-pending]:animate-pulse [&_img.rich-notes-img-pending]:object-cover [&_img.rich-notes-img-pending]:bg-[color-mix(in_srgb,var(--text-muted)_14%,transparent)]",
@@ -1358,7 +1403,6 @@ export function RichNotesHtml({
           e.stopPropagation();
           setLightbox(target);
         }}
-        dangerouslySetInnerHTML={{ __html: displayHtml }}
       />
       {lightbox ? (
         <ImageLightbox
@@ -1370,7 +1414,7 @@ export function RichNotesHtml({
       ) : null}
     </>
   );
-}
+});
 
 /** Soft skeleton while signed URLs resolve — avoids broken-image icons. */
 const ATTACHMENT_IMG_PLACEHOLDER =
