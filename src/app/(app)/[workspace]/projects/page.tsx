@@ -7,6 +7,7 @@ import { Search } from "lucide-react";
 import { PageContainer } from "@/components/nav/page-container";
 import { PageHeader } from "@/components/nav/page-header";
 import { FavoritesSidebar } from "@/components/nav/favorites-sidebar";
+import { HoverPrefetchLink } from "@/components/nav/hover-prefetch-link";
 import { ProjectForm } from "@/components/projects/project-form";
 import { applyProjectManagerScheduleTime } from "@/components/projects/apply-pm-schedule";
 import { PmSchedulePromptModal } from "@/components/projects/pm-schedule-prompt-modal";
@@ -949,7 +950,7 @@ function ProjectListRow({
       : null;
 
   return (
-    <Link
+    <HoverPrefetchLink
       href={href}
       className={cn(
         "flex items-center gap-3 border-b border-[var(--border)] px-3 py-2 last:border-b-0 hover:bg-[var(--row-hover)]",
@@ -988,7 +989,7 @@ function ProjectListRow({
           {manager ? <span className="truncate">{manager.name}</span> : null}
         </div>
       </div>
-    </Link>
+    </HoverPrefetchLink>
   );
 }
 
@@ -1022,7 +1023,7 @@ function ProjectCard({
       : null;
 
   return (
-    <Link
+    <HoverPrefetchLink
       href={href}
       className={cn(
         "flex flex-col rounded-md border border-[var(--border)] bg-[var(--bg)] p-4 transition-colors hover:bg-[var(--row-hover)]",
@@ -1093,6 +1094,6 @@ function ProjectCard({
           </div>
         ) : null}
       </div>
-    </Link>
+    </HoverPrefetchLink>
   );
 }

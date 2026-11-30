@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { format, parseISO } from "date-fns";
 import { ChevronDown } from "lucide-react";
 import { ProgressBar } from "@/components/projects/progress-bar";
 import { ProjectStatusTag } from "@/components/projects/project-status-tag";
+import { HoverPrefetchLink } from "@/components/nav/hover-prefetch-link";
 import { panelClass } from "@/components/ui/panel";
 import {
   findListAttachedToMilestone,
@@ -71,7 +71,7 @@ export function TimelineProjectCard({
   const sorted = [...milestones].sort((a, b) => a.sort_order - b.sort_order);
 
   return (
-    <Link
+    <HoverPrefetchLink
       href={href}
       className={cn(
         panelClass({
@@ -132,7 +132,7 @@ export function TimelineProjectCard({
           </div>
         )}
       </div>
-    </Link>
+    </HoverPrefetchLink>
   );
 }
 
@@ -186,7 +186,7 @@ export function TimelineProjectListRow({
         ) : (
           <span className="inline-flex h-7 w-7 shrink-0" aria-hidden />
         )}
-        <Link href={href} className="min-w-0 flex-1">
+        <HoverPrefetchLink href={href} className="min-w-0 flex-1">
           <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="truncate text-sm font-semibold leading-tight">
               {project.name}
@@ -198,7 +198,7 @@ export function TimelineProjectListRow({
             label={overallProgressLabel(project.start_date, project.end_date)}
             size="sm"
           />
-        </Link>
+        </HoverPrefetchLink>
       </div>
       {expanded && hasMilestones ? (
         <div className="space-y-3 border-t border-[var(--border)] px-3 py-3 pl-12">
