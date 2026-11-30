@@ -11,7 +11,7 @@ import {
   subDays,
   subWeeks,
 } from "date-fns";
-import { ChevronDown, ChevronLeft, ChevronRight, PanelRightClose, PanelRightOpen, Plus, Save, Scissors, StickyNote, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, PanelRightClose, PanelRightOpen, Plus, Save, Scissors, StickyNote, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { BurnBar } from "@/components/ui/burn-bar";
 import { CurrencyChip } from "@/components/ui/currency-chip";
 import { ProjectColorBar } from "@/components/ui/project-color-bar";
@@ -129,6 +129,7 @@ import {
   type ScheduleZoom,
 } from "@/lib/domain/schedule-zoom";
 import { ScheduleRowHitLayer } from "@/components/schedule/schedule-row-hit-layer";
+import { useScheduleProjectTimelineMutePrefs } from "@/lib/schedule-project-timeline-mute-prefs";
 import { cn } from "@/lib/cn";
 import { useMediaQuery, useIsPhone } from "@/lib/hooks/use-media-query";
 import {
@@ -298,6 +299,16 @@ export function ScheduleGrid() {
     filters.capacity === "day" ? "day" : "week";
   const projectFilter = filters.project;
   const personFilter = filters.person;
+  const timelineMuteProjectKey =
+    projectFilter && projectFilter !== "all" ? projectFilter : "all";
+  const {
+    prefs: timelineMutePrefs,
+    setPrefs: setTimelineMutePrefs,
+  } = useScheduleProjectTimelineMutePrefs(
+    profile?.id,
+    timelineMuteProjectKey,
+  );
+  const showProjectTimelineMute = timelineMutePrefs.showTimelineMute;
   const [halfZoom, setHalfZoom] = useState(false);
   const dayW =
     !isPhone && zoom === "day" && halfZoom
@@ -4296,6 +4307,26 @@ export function ScheduleGrid() {
                       type="button"
                       className={cn(
                         "inline-flex h-8 w-8 items-center justify-center rounded-md border",
+                        showProjectTimelineMute
+                          ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+                          : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
+                      )}
+                      onClick={() =>
+                        setTimelineMutePrefs((p) => ({
+                          ...p,
+                          showTimelineMute: !p.showTimelineMute,
+                        }))
+                      }
+                      title="Project timeline: gray days outside each project's start/end"
+                      aria-label="Project timeline mute"
+                      aria-pressed={showProjectTimelineMute}
+                    >
+                      <CalendarRange size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={cn(
+                        "inline-flex h-8 w-8 items-center justify-center rounded-md border",
                         sliceMode
                           ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
                           : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
@@ -5060,7 +5091,8 @@ export function ScheduleGrid() {
                             }
                             fillRanges={projectLeaveFills}
                             mutedRanges={
-                              project.start_date || project.end_date
+                              showProjectTimelineMute &&
+                              (project.start_date || project.end_date)
                                 ? projectTimelineDisabledRanges(
                                     project,
                                     startKey,
