@@ -16,6 +16,7 @@ import { BurnBar } from "@/components/ui/burn-bar";
 import { CurrencyChip } from "@/components/ui/currency-chip";
 import { ProjectColorBar } from "@/components/ui/project-color-bar";
 import { inputClass, Modal, DateInput, ConfirmDialog } from "@/components/ui/form";
+import { DatePickerField } from "@/components/ui/date-picker-field";
 import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PersonAvatar } from "@/components/people/person-avatar";
@@ -5058,6 +5059,15 @@ export function ScheduleGrid() {
                                 : null
                             }
                             fillRanges={projectLeaveFills}
+                            mutedRanges={
+                              project.start_date || project.end_date
+                                ? projectTimelineDisabledRanges(
+                                    project,
+                                    startKey,
+                                    endKey,
+                                  )
+                                : undefined
+                            }
                             disabledRanges={
                               editForm &&
                               (editForm.recurrence ?? "none") === "weekly" &&
@@ -6432,34 +6442,33 @@ export function ScheduleGrid() {
                       .sort()
                       .at(-1) ?? undefined;
                   return (
-                    <>
-                      <DateInput
-                        className={inputClass}
-                        value={editForm.recurrence_end_date ?? ""}
-                        min={minDate}
-                        max={projectEnd}
-                        onChange={(e) =>
-                          patchEditForm({
-                            recurrence_end_date: weeklySeriesEndDate(
-                              {
-                                ...editForm,
-                                recurrence: "weekly",
-                                recurrence_end_date: e.target.value || null,
-                              },
-                              projectEnd,
-                            ),
-                          })
-                        }
-                      />
-                      {projectEnd ? (
-                        <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
-                          Dates after the project end (
-                          {format(parseISO(projectEnd), "MMM d, yyyy")}) aren’t
-                          available. Extend the project timeline to schedule
-                          further.
-                        </p>
-                      ) : null}
-                    </>
+                    <DatePickerField
+                      value={editForm.recurrence_end_date ?? ""}
+                      min={minDate}
+                      max={projectEnd}
+                      onChange={(next) =>
+                        patchEditForm({
+                          recurrence_end_date: weeklySeriesEndDate(
+                            {
+                              ...editForm,
+                              recurrence: "weekly",
+                              recurrence_end_date: next || null,
+                            },
+                            projectEnd,
+                          ),
+                        })
+                      }
+                      pickerFooter={
+                        projectEnd ? (
+                          <>
+                            Dates after the project end (
+                            {format(parseISO(projectEnd), "MMM d, yyyy")})
+                            aren’t available. Extend the project timeline to
+                            schedule further.
+                          </>
+                        ) : null
+                      }
+                    />
                   );
                 })()}
               </Field>

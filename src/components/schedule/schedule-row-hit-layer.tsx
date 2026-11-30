@@ -22,11 +22,16 @@ type Props = {
   fillRanges?: { start: string; end: string }[];
   fillClassName?: string;
   /**
-   * Columns in these ranges are grayed out and non-interactive
-   * (e.g. outside a project timeline for weekly recurrence).
+   * Visual-only muted columns (e.g. outside a project timeline).
+   * Does not block painting or selection.
+   */
+  mutedRanges?: { start: string; end: string }[];
+  mutedClassName?: string;
+  /**
+   * Columns that are non-interactive (e.g. weekly series bound to project dates).
+   * Still rendered muted if also covered by mutedRanges.
    */
   disabledRanges?: { start: string; end: string }[];
-  disabledClassName?: string;
   interactive?: boolean;
   title?: string;
   cursorClassName?: string;
@@ -60,8 +65,9 @@ export function ScheduleRowHitLayer({
   rangeClassName = "bg-[var(--accent)]/35",
   fillRanges,
   fillClassName = "bg-[var(--leave-block-fill)]",
+  mutedRanges,
+  mutedClassName = "bg-[var(--text-muted)]/12",
   disabledRanges,
-  disabledClassName = "bg-[var(--text-muted)]/12",
   interactive = false,
   title,
   cursorClassName,
@@ -109,15 +115,15 @@ export function ScheduleRowHitLayer({
     return out;
   }, [columns, fillRanges]);
 
-  const disabledFills = useMemo(() => {
-    if (!disabledRanges || disabledRanges.length === 0) return [];
+  const mutedFills = useMemo(() => {
+    if (!mutedRanges || mutedRanges.length === 0) return [];
     const out: { left: number; width: number; key: string }[] = [];
-    for (const r of disabledRanges) {
+    for (const r of mutedRanges) {
       const geo = spanColumnsPx(columns, r.start, r.end);
-      if (geo) out.push({ ...geo, key: `dis:${r.start}:${r.end}` });
+      if (geo) out.push({ ...geo, key: `mute:${r.start}:${r.end}` });
     }
     return out;
-  }, [columns, disabledRanges]);
+  }, [columns, mutedRanges]);
 
   function colFromClientX(
     el: HTMLDivElement,
@@ -180,12 +186,12 @@ export function ScheduleRowHitLayer({
           }}
         />
       ) : null}
-      {disabledFills.map((f) => (
+      {mutedFills.map((f) => (
         <div
           key={f.key}
           className={cn(
             "pointer-events-none absolute inset-y-0",
-            disabledClassName,
+            mutedClassName,
           )}
           style={{ left: f.left, width: f.width }}
         />
