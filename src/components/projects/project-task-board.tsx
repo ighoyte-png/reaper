@@ -714,6 +714,8 @@ export function ProjectTaskBoard({
   const didRestoreCreateDraft = useRef(false);
   /** One-shot deep-link scroll key (`taskId` or `taskId:commentId`). */
   const deepLinkScrollDoneRef = useRef<string | null>(null);
+  /** One-shot deep-link expand — do not re-open after the user collapses. */
+  const deepLinkExpandDoneRef = useRef<string | null>(null);
   const [exitingTaskIds, setExitingTaskIds] = useState<Set<string>>(new Set());
   const [enteringTaskIds, setEnteringTaskIds] = useState<Set<string>>(new Set());
   const pendingDeleteRootsRef = useRef<Set<string>>(new Set());
@@ -2162,6 +2164,7 @@ export function ProjectTaskBoard({
   useEffect(() => {
     if (!focusTaskId) {
       deepLinkScrollDoneRef.current = null;
+      deepLinkExpandDoneRef.current = null;
       return;
     }
     const focused =
@@ -2169,19 +2172,22 @@ export function ProjectTaskBoard({
       state.tasks.find(
         (t) => t.id === focusTaskId && t.project_id === projectId,
       );
-    if (focused) {
+    // Expand once per deep-link target. Re-running on visibleTasks / unread
+    // updates was forcing the row open again after the user collapsed it.
+    if (deepLinkExpandDoneRef.current !== focusTaskId && focused) {
+      deepLinkExpandDoneRef.current = focusTaskId;
       ensureListExpanded(focused.list_id);
-    }
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      next.add(focusTaskId);
-      return next;
-    });
-    if (viewerPersonId) {
-      if (unreadTaskThreadIds.has(focusTaskId)) {
-        dismissTaskThreadUnread(focusTaskId, viewerPersonId);
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        next.add(focusTaskId);
+        return next;
+      });
+      if (viewerPersonId) {
+        if (unreadTaskThreadIds.has(focusTaskId)) {
+          dismissTaskThreadUnread(focusTaskId, viewerPersonId);
+        }
+        markMentionsReadForTask(focusTaskId, viewerPersonId);
       }
-      markMentionsReadForTask(focusTaskId, viewerPersonId);
     }
     const scrollKey = focusCommentId
       ? `${focusTaskId}:${focusCommentId}`
