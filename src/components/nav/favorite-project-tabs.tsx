@@ -2,6 +2,7 @@
 
 import {
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -191,29 +192,32 @@ function FavoritesBookmarksBarInner() {
   const showBar =
     !isPublicShare && Boolean(profile) && favorites.length > 0;
 
+  const updateScrollState = useCallback(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const max = Math.max(0, node.scrollWidth - node.clientWidth);
+    const left = node.scrollLeft;
+    setCanScrollPrev(left > 0.5);
+    setCanScrollNext(max > 0.5 && left < max - 0.5);
+  }, []);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
 
-    function updateScrollState() {
-      const node = scrollRef.current;
-      if (!node) return;
-      const max = node.scrollWidth - node.clientWidth;
-      setCanScrollPrev(node.scrollLeft > 1);
-      setCanScrollNext(max > 1 && node.scrollLeft < max - 1);
-    }
-
     updateScrollState();
-    const ro = new ResizeObserver(updateScrollState);
+    const ro = new ResizeObserver(() => updateScrollState());
     ro.observe(el);
     const list = el.querySelector("ul");
     if (list) ro.observe(list);
     el.addEventListener("scroll", updateScrollState, { passive: true });
+    el.addEventListener("scrollend", updateScrollState);
     return () => {
       ro.disconnect();
       el.removeEventListener("scroll", updateScrollState);
+      el.removeEventListener("scrollend", updateScrollState);
     };
-  }, [favorites]);
+  }, [favorites, updateScrollState]);
 
   useEffect(() => {
     return () => {
@@ -269,8 +273,22 @@ function FavoritesBookmarksBarInner() {
   function scrollByPage(direction: -1 | 1) {
     const el = scrollRef.current;
     if (!el) return;
+    const max = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (max <= 0) return;
     const amount = Math.max(160, Math.floor(el.clientWidth * 0.7));
-    el.scrollBy({ left: direction * amount, behavior: "smooth" });
+    // Snap to the current interpolated position first so an in-flight
+    // smooth scroll (e.g. right) does not swallow the opposite direction.
+    const from = el.scrollLeft;
+    el.scrollTo({ left: from, behavior: "auto" });
+    const target = Math.min(max, Math.max(0, from + direction * amount));
+    if (Math.abs(target - from) < 0.5) {
+      updateScrollState();
+      return;
+    }
+    el.scrollTo({ left: target, behavior: "smooth" });
+    setCanScrollPrev(target > 0.5);
+    setCanScrollNext(target < max - 0.5);
+    window.setTimeout(updateScrollState, 350);
   }
 
   return (
