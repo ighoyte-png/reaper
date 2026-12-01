@@ -6,8 +6,8 @@ import { format, startOfDay } from "date-fns";
 import { Search } from "lucide-react";
 import { PageContainer } from "@/components/nav/page-container";
 import { PageHeader } from "@/components/nav/page-header";
-import { FavoritesSidebar } from "@/components/nav/favorites-sidebar";
 import { HoverPrefetchLink } from "@/components/nav/hover-prefetch-link";
+import { ProjectsClientNav } from "@/components/nav/projects-client-nav";
 import { ProjectForm } from "@/components/projects/project-form";
 import { applyProjectManagerScheduleTime } from "@/components/projects/apply-pm-schedule";
 import { PmSchedulePromptModal } from "@/components/projects/pm-schedule-prompt-modal";
@@ -146,6 +146,7 @@ function ProjectsPageContent() {
   const projectHref = useProjectHref();
   const { push } = useToast();
   const viewPrefs = useLiveUserViewPrefs(profile?.id);
+  const sidebarNav = viewPrefs.navLayout === "sidebar";
   const isPhone = useIsPhone();
   const directoryLayout = isPhone ? "list" : viewPrefs.directoryLayout;
   const [editing, setEditing] = useState<Omit<Project, "organization_id"> | null>(
@@ -546,54 +547,11 @@ function ProjectsPageContent() {
         </div>
       ) : (
         <div className="flex flex-col md:flex-row md:gap-5">
-          <aside className="sticky top-3 mt-3 hidden w-64 shrink-0 flex-col self-start overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] sm:top-5 sm:mt-5 md:flex md:max-h-[calc(100dvh-10rem)]">
-            <div className="shrink-0 border-b border-[var(--border)] p-2">
-              <label className="relative block">
-                <Search
-                  size={14}
-                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-                  aria-hidden
-                />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setFilter("q", e.target.value)}
-                  placeholder="Search…"
-                  className={cn(inputClass, "h-8 pl-8 text-sm")}
-                  aria-label="Search projects"
-                />
-              </label>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <FavoritesSidebar />
-              <nav className="space-y-0.5 p-2" aria-label="Clients">
-                <ClientNavButton
-                  active={clientFilter === "all"}
-                  onClick={() => setFilter("client", "all")}
-                  label="All clients"
-                  count={projects.length}
-                />
-                {sidebarClients.map((client) => (
-                  <ClientNavButton
-                    key={client.id}
-                    active={clientFilter === client.id}
-                    onClick={() => setFilter("client", client.id)}
-                    label={client.name}
-                    count={clientCounts.get(client.id) ?? 0}
-                    color={client.color}
-                  />
-                ))}
-                {(clientCounts.get("none") ?? 0) > 0 ? (
-                  <ClientNavButton
-                    active={clientFilter === "none"}
-                    onClick={() => setFilter("client", "none")}
-                    label="No client"
-                    count={clientCounts.get("none") ?? 0}
-                  />
-                ) : null}
-              </nav>
-            </div>
-          </aside>
+          {!sidebarNav ? (
+            <aside className="sticky top-3 mt-3 hidden w-64 shrink-0 flex-col self-start overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] sm:top-5 sm:mt-5 md:flex md:max-h-[calc(100dvh-10rem)]">
+              <ProjectsClientNav includeFavorites />
+            </aside>
+          ) : null}
 
           <div className="min-w-0 py-3 sm:py-5 md:flex-1">
             <ProjectManagerFilterBar
@@ -853,43 +811,6 @@ function ProjectsPageContent() {
         />
       ) : null}
     </PageContainer>
-  );
-}
-
-function ClientNavButton({
-  active,
-  onClick,
-  label,
-  count,
-  color,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  count: number;
-  color?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
-        active
-          ? "bg-[var(--bg-elevated)] font-medium text-[var(--text)]"
-          : "text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
-      )}
-    >
-      {color ? (
-        <ProjectColorBar color={color} size="sm" />
-      ) : (
-        <ProjectColorBar color="var(--border)" size="sm" />
-      )}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-        {count}
-      </span>
-    </button>
   );
 }
 

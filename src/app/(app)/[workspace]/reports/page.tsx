@@ -4,15 +4,9 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { addWeeks, format } from "date-fns";
-import {
-  CalendarRange,
-  ClipboardList,
-  Gauge,
-  LineChart,
-  type LucideIcon,
-} from "lucide-react";
 import { PageContainer } from "@/components/nav/page-container";
 import { PageHeader } from "@/components/nav/page-header";
+import { reportNavLinks } from "@/components/nav/report-nav-links";
 import { SchedulePie, type SchedulePieSlice } from "@/components/charts/schedule-pie";
 import { ProgressBar } from "@/components/projects/progress-bar";
 import { BudgetStatusLine } from "@/components/reports/budget-status-line";
@@ -60,45 +54,7 @@ const OVERVIEW_LIST_VISIBLE_ROWS = 10;
 const OVERVIEW_ROW_H = "2.625rem";
 const OVERVIEW_ROW_GAP = "0.375rem"; // space-y-1.5
 
-const reports: {
-  path: string;
-  title: string;
-  description: string;
-  cta: string;
-  icon: LucideIcon;
-}[] = [
-  {
-    path: "/reports/utilization",
-    title: "All People Utilization",
-    description:
-      "Utilization Percentage for All People Combined (Unless Disabled from Utilization Reporting)",
-    cta: "Team Utilization vs Capacity by Week",
-    icon: Gauge,
-  },
-  {
-    path: "/reports/tasks",
-    title: "All Project Tasks",
-    description:
-      "Overdue Tasks, Tasks Missing a Due Date, and Recently Completed Tasks.",
-    cta: "Overdue, No Due Date, and Recently Completed Work",
-    icon: ClipboardList,
-  },
-  {
-    path: "/reports/timelines",
-    title: "All Project Timelines",
-    description: "Progress for Projects with a Defined Start and End Date",
-    cta: "Overall Progress for Projects with Fixed Timelines",
-    icon: CalendarRange,
-  },
-  {
-    path: "/reports/budgets",
-    title: "All Active Project Budgets",
-    description:
-      "Scheduled Hours and Contractor Expenses Tracked Against Project Budgets",
-    cta: "Scheduled Hours and Contractor Expenses Tracked Against Project Budgets",
-    icon: LineChart,
-  },
-];
+const reports = reportNavLinks;
 
 function utilBarTone(pct: number): "over" | "near" | "healthy" | "low" {
   if (pct >= 100) return "over";

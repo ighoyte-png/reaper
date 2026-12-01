@@ -4,14 +4,17 @@ import { useEffect, useState, lazy, Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AppNavbar } from "@/components/nav/app-navbar";
+import { AppSidebar } from "@/components/nav/app-sidebar";
 import { FavoritesBookmarksBar } from "@/components/nav/favorite-project-tabs";
 import { MobileNavProvider } from "@/components/nav/mobile-nav";
 import { ViewAsBanner } from "@/components/nav/view-as-banner";
 import { SeatLimitBanner } from "@/components/nav/seat-limit-banner";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data/store";
 import { useAppHref } from "@/lib/hooks/use-app-href";
 import { loginPathWithNext, stripWorkspacePrefix } from "@/lib/paths";
+import { useLiveUserViewPrefs } from "@/lib/user-view-prefs";
 import { ViewAsProvider, useViewAs } from "@/lib/view-as";
 import { NotificationPermissionBanner } from "@/components/notifications/notification-permission-banner";
 import { NotificationCenter } from "@/components/notifications/notification-center";
@@ -74,7 +77,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 }
 
 function AppShellInner({ children }: { children: React.ReactNode }) {
-  const { ready, isAuthenticated, isPlatformOnly, state, logout } = useData();
+  const { ready, isAuthenticated, isPlatformOnly, state, logout, profile } =
+    useData();
+  const sidebarNav = useLiveUserViewPrefs(profile?.id).navLayout === "sidebar";
   const router = useRouter();
   const pathname = usePathname();
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
@@ -203,18 +208,26 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           <SeatLimitBanner />
           <ViewAsBanner />
           <ViewAsRouteGuard />
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none">
-            {children}
-            <NotificationCenter />
-            <Suspense fallback={null}>
-              <ClickUpOutboxPoller />
-            </Suspense>
-            <Suspense fallback={null}>
-              <InviteTeamWizard />
-            </Suspense>
-            <Suspense fallback={null}>
-              <WelcomeMemberWizard />
-            </Suspense>
+          <div
+            className={cn(
+              "relative flex min-h-0 min-w-0 flex-1 overflow-hidden outline-none",
+              sidebarNav ? "flex-row" : "flex-col",
+            )}
+          >
+            {sidebarNav ? <AppSidebar /> : null}
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              {children}
+              <NotificationCenter />
+              <Suspense fallback={null}>
+                <ClickUpOutboxPoller />
+              </Suspense>
+              <Suspense fallback={null}>
+                <InviteTeamWizard />
+              </Suspense>
+              <Suspense fallback={null}>
+                <WelcomeMemberWizard />
+              </Suspense>
+            </div>
           </div>
         </div>
       </UtilityNotificationsProvider>

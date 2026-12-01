@@ -25,6 +25,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import {
   GlobalSearch,
   GlobalSearchHotkeyBridge,
+  GlobalSearchInline,
 } from "@/components/search/global-search";
 import { NotificationCenterTrigger } from "@/components/notifications/notification-center";
 import { useTheme } from "@/components/theme/theme-provider";
@@ -34,6 +35,7 @@ import { personAvatarColor } from "@/lib/domain/people";
 import { useAppHref } from "@/lib/hooks/use-app-href";
 import { stripWorkspacePrefix } from "@/lib/paths";
 import { isUnreadBulletin } from "@/lib/domain/bulletins";
+import { useLiveUserViewPrefs } from "@/lib/user-view-prefs";
 import { useViewAs } from "@/lib/view-as";
 
 function navLinkClass(active: boolean) {
@@ -61,6 +63,8 @@ export function AppNavbar() {
     useData();
   const { theme, toggleTheme } = useTheme();
   const appHref = useAppHref();
+  const viewPrefs = useLiveUserViewPrefs(profile?.id);
+  const sidebarNav = viewPrefs.navLayout === "sidebar";
   const pathForNav = shareBasePath
     ? pathname.startsWith(shareBasePath)
       ? pathname.slice(shareBasePath.length) || "/"
@@ -108,6 +112,7 @@ export function AppNavbar() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const inlineSearchRef = useRef<HTMLInputElement>(null);
   const accountName =
     myPerson?.name?.trim() ||
     profile?.full_name?.trim() ||
@@ -199,40 +204,52 @@ export function AppNavbar() {
             logoClassName="h-8 md:h-6"
           />
         </button>
-        <nav
-          className="hidden shrink-0 items-center gap-0.5 md:flex"
-          aria-label="Main"
-        >
-          {links.map(({ href, label, icon: Icon }) => {
-            const fullHref = appHref(href);
-            const active =
-              pathForNav === href || pathForNav.startsWith(`${href}/`);
-            const showDot = href === "/dashboard" && hasDashboardDot;
-            return (
-              <HoverPrefetchLink
-                key={href}
-                href={fullHref}
-                className={navLinkClass(active)}
-              >
-                <Icon size={15} strokeWidth={1.75} />
-                {label}
-                {showDot ? (
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-attention)]"
-                    aria-label="New dashboard notifications"
-                  />
-                ) : null}
-              </HoverPrefetchLink>
-            );
-          })}
-        </nav>
+        {!sidebarNav ? (
+          <nav
+            className="hidden shrink-0 items-center gap-0.5 md:flex"
+            aria-label="Main"
+          >
+            {links.map(({ href, label, icon: Icon }) => {
+              const fullHref = appHref(href);
+              const active =
+                pathForNav === href || pathForNav.startsWith(`${href}/`);
+              const showDot = href === "/dashboard" && hasDashboardDot;
+              return (
+                <HoverPrefetchLink
+                  key={href}
+                  href={fullHref}
+                  className={navLinkClass(active)}
+                >
+                  <Icon size={15} strokeWidth={1.75} />
+                  {label}
+                  {showDot ? (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-attention)]"
+                      aria-label="New dashboard notifications"
+                    />
+                  ) : null}
+                </HoverPrefetchLink>
+              );
+            })}
+          </nav>
+        ) : null}
+        {sidebarNav && !shareBasePath ? (
+          <div className="hidden min-w-0 flex-1 justify-center px-2 md:flex">
+            <GlobalSearchInline inputRef={inlineSearchRef} />
+          </div>
+        ) : (
+          <div className="min-w-0 flex-1" />
+        )}
         <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5">
           {!shareBasePath ? (
             <>
               <NotificationCenterTrigger className="h-10 w-10 md:h-8 md:w-8" />
               <button
                 type="button"
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)] md:h-8 md:w-8"
+                className={cn(
+                  "inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)] md:h-8 md:w-8",
+                  sidebarNav && "md:hidden",
+                )}
                 aria-label="Search"
                 title="Search"
                 onClick={() => setSearchOpen(true)}
@@ -241,7 +258,7 @@ export function AppNavbar() {
               </button>
             </>
           ) : null}
-          {accountName ? (
+          {accountName && !sidebarNav ? (
             <div ref={accountMenuRef} className="relative hidden md:block">
               <button
                 type="button"
@@ -632,7 +649,17 @@ export function AppNavbar() {
         <>
           <GlobalSearchHotkeyBridge
             enabled
-            onOpen={() => setSearchOpen(true)}
+            onOpen={() => {
+              if (
+                sidebarNav &&
+                typeof window !== "undefined" &&
+                window.matchMedia("(min-width: 768px)").matches
+              ) {
+                inlineSearchRef.current?.focus();
+                return;
+              }
+              setSearchOpen(true);
+            }}
           />
           <GlobalSearch
             open={searchOpen}

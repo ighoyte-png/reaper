@@ -20,11 +20,15 @@ export type ContentWidth = "constrained" | "full";
 
 export type DirectoryLayout = "cards" | "list";
 
+export type NavLayout = "top" | "sidebar";
+
 export type UserViewPrefs = {
   defaultStartPage: DefaultStartPage;
   scheduleViewOffset: ScheduleViewOffset;
   contentWidth: ContentWidth;
   directoryLayout: DirectoryLayout;
+  navLayout: NavLayout;
+  navSidebarCollapsed: boolean;
 };
 
 export const DEFAULT_USER_VIEW_PREFS: UserViewPrefs = {
@@ -32,6 +36,8 @@ export const DEFAULT_USER_VIEW_PREFS: UserViewPrefs = {
   scheduleViewOffset: "none",
   contentWidth: "constrained",
   directoryLayout: "cards",
+  navLayout: "top",
+  navSidebarCollapsed: false,
 };
 
 export const SCHEDULE_VIEW_OFFSET_OPTIONS: {
@@ -49,6 +55,14 @@ export const CONTENT_WIDTH_OPTIONS: {
 }[] = [
   { value: "constrained", label: "Constrained (1400px)" },
   { value: "full", label: "Full Width" },
+];
+
+export const NAV_LAYOUT_OPTIONS: {
+  value: NavLayout;
+  label: string;
+}[] = [
+  { value: "top", label: "Top Bar Navigation" },
+  { value: "sidebar", label: "Sidebar Navigation" },
 ];
 
 /** Dispatched after prefs are written so mounted layouts can re-read. */
@@ -80,6 +94,10 @@ function isDirectoryLayout(value: unknown): value is DirectoryLayout {
   return value === "cards" || value === "list";
 }
 
+function isNavLayout(value: unknown): value is NavLayout {
+  return value === "top" || value === "sidebar";
+}
+
 export function readUserViewPrefs(profileId: string | null | undefined): UserViewPrefs {
   if (!profileId || typeof window === "undefined") {
     return { ...DEFAULT_USER_VIEW_PREFS };
@@ -101,6 +119,13 @@ export function readUserViewPrefs(profileId: string | null | undefined): UserVie
       directoryLayout: isDirectoryLayout(parsed.directoryLayout)
         ? parsed.directoryLayout
         : DEFAULT_USER_VIEW_PREFS.directoryLayout,
+      navLayout: isNavLayout(parsed.navLayout)
+        ? parsed.navLayout
+        : DEFAULT_USER_VIEW_PREFS.navLayout,
+      navSidebarCollapsed:
+        typeof parsed.navSidebarCollapsed === "boolean"
+          ? parsed.navSidebarCollapsed
+          : DEFAULT_USER_VIEW_PREFS.navSidebarCollapsed,
     };
   } catch {
     return { ...DEFAULT_USER_VIEW_PREFS };
@@ -114,6 +139,17 @@ export function writeUserViewPrefs(
   if (typeof window === "undefined") return;
   localStorage.setItem(storageKey(profileId), JSON.stringify(prefs));
   window.dispatchEvent(new Event(USER_VIEW_PREFS_EVENT));
+}
+
+/** Merge a partial update into stored prefs (e.g. sidebar collapse toggle). */
+export function patchUserViewPrefs(
+  profileId: string,
+  patch: Partial<UserViewPrefs>,
+): void {
+  writeUserViewPrefs(profileId, {
+    ...readUserViewPrefs(profileId),
+    ...patch,
+  });
 }
 
 /** Live prefs for layout chrome — updates after save (same tab) and storage (other tabs). */

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { PageContainer } from "@/components/nav/page-container";
 import { PageHeader } from "@/components/nav/page-header";
@@ -31,12 +31,15 @@ import { MembersSettings } from "@/components/settings/members-settings";
 import { normalizeOrgBudgetSettings } from "@/lib/domain/org-settings";
 import {
   CONTENT_WIDTH_OPTIONS,
+  NAV_LAYOUT_OPTIONS,
   SCHEDULE_VIEW_OFFSET_OPTIONS,
   readUserViewPrefs,
   startPageOptions,
   useUserViewPrefs,
+  writeUserViewPrefs,
   type ContentWidth,
   type DefaultStartPage,
+  type NavLayout,
   type ScheduleViewOffset,
   type UserViewPrefs,
 } from "@/lib/user-view-prefs";
@@ -87,6 +90,14 @@ function parseSettingsTab(raw: string | null): SettingsTab | null {
 }
 
 export default function SettingsPage() {
+  return (
+    <Suspense fallback={null}>
+      <SettingsPageContent />
+    </Suspense>
+  );
+}
+
+function SettingsPageContent() {
   const {
     state,
     profile,
@@ -124,9 +135,10 @@ export default function SettingsPage() {
     showInstallPrompt,
   } = usePwaInstall();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const appHref = useAppHref();
   const admin = isAdmin(profile?.role);
-  const { prefs, setPrefs, savePrefs } = useUserViewPrefs(profile?.id);
+  const { prefs, setPrefs } = useUserViewPrefs(profile?.id);
   const [tab, setTab] = useState<SettingsTab>("account");
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -332,23 +344,43 @@ export default function SettingsPage() {
   }, [tabs, tab]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const t = parseSettingsTab(params.get("tab"));
+    const t = parseSettingsTab(searchParams.get("tab"));
     if (t) setTab(t);
-  }, []);
+  }, [searchParams]);
+
+  function selectSettingsTab(next: SettingsTab) {
+    setTab(next);
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === "account") params.delete("tab");
+    else params.set("tab", next);
+    const qs = params.toString();
+    router.replace(qs ? `${appHref("/settings")}?${qs}` : appHref("/settings"), {
+      scroll: false,
+    });
+  }
 
   const prefsDirty =
     themeDraft !== theme ||
     prefs.defaultStartPage !== savedPrefs.defaultStartPage ||
     prefs.scheduleViewOffset !== savedPrefs.scheduleViewOffset ||
-    prefs.contentWidth !== savedPrefs.contentWidth;
+    prefs.contentWidth !== savedPrefs.contentWidth ||
+    prefs.navLayout !== savedPrefs.navLayout;
 
   function savePreferences() {
+    if (!profile?.id) return;
     setPrefsBusy(true);
     try {
-      savePrefs();
+      // Preserve live sidebar collapse toggled outside this form.
+      const live = readUserViewPrefs(profile.id);
+      const next: UserViewPrefs = {
+        ...prefs,
+        navSidebarCollapsed: live.navSidebarCollapsed,
+        directoryLayout: live.directoryLayout,
+      };
+      writeUserViewPrefs(profile.id, next);
+      setPrefs(next);
       setTheme(themeDraft);
-      setSavedPrefs(prefs);
+      setSavedPrefs(next);
       push("Settings saved", "success");
     } finally {
       setPrefsBusy(false);
@@ -634,7 +666,7 @@ export default function SettingsPage() {
                   : "text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
               )}
               aria-current={tab === item.id ? "page" : undefined}
-              onClick={() => setTab(item.id)}
+              onClick={() => selectSettingsTab(item.id)}
             >
               {item.label}
             </button>
@@ -927,6 +959,22 @@ export default function SettingsPage() {
                       }))
                     }
                     options={CONTENT_WIDTH_OPTIONS}
+                  />
+                </Field>
+                <Field label="Navigation">
+                  <p className="mt-0.5 text-[11px] font-normal leading-snug text-[var(--text-muted)]">
+                    Desktop navigation layout. Phones always use the menu
+                    drawer.
+                  </p>
+                  <Select
+                    value={prefs.navLayout}
+                    onChange={(v) =>
+                      setPrefs((prev) => ({
+                        ...prev,
+                        navLayout: v as NavLayout,
+                      }))
+                    }
+                    options={NAV_LAYOUT_OPTIONS}
                   />
                 </Field>
 
