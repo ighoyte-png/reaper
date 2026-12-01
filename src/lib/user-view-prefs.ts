@@ -36,7 +36,7 @@ export const DEFAULT_USER_VIEW_PREFS: UserViewPrefs = {
   scheduleViewOffset: "none",
   contentWidth: "constrained",
   directoryLayout: "cards",
-  navLayout: "top",
+  navLayout: "sidebar",
   navSidebarCollapsed: false,
 };
 
