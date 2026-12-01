@@ -5,6 +5,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { PageContainer } from "@/components/nav/page-container";
 import { PageHeader } from "@/components/nav/page-header";
+import {
+  settingsNavTabs,
+  type SettingsNavTab,
+} from "@/components/nav/settings-nav-tabs";
+import {
+  SettingsMobileNav,
+  SettingsSideNav,
+} from "@/components/nav/settings-side-nav";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { useTheme, type Theme } from "@/components/theme/theme-provider";
 import { useToast } from "@/components/toast/toast-provider";
@@ -35,6 +43,7 @@ import {
   SCHEDULE_VIEW_OFFSET_OPTIONS,
   readUserViewPrefs,
   startPageOptions,
+  useLiveUserViewPrefs,
   useUserViewPrefs,
   writeUserViewPrefs,
   type ContentWidth,
@@ -55,20 +64,7 @@ const ClickUpUserConnectPanel = lazy(() =>
   })),
 );
 
-type SettingsTab =
-  | "account"
-  | "members"
-  | "preferences"
-  | "project-defaults"
-  | "currency"
-  | "client-portal"
-  | "custom-emojis"
-  | "sharing"
-  | "holidays"
-  | "advanced"
-  | "integrations";
-
-const SETTINGS_TABS: SettingsTab[] = [
+const SETTINGS_TABS: SettingsNavTab[] = [
   "account",
   "members",
   "preferences",
@@ -82,10 +78,10 @@ const SETTINGS_TABS: SettingsTab[] = [
   "integrations",
 ];
 
-function parseSettingsTab(raw: string | null): SettingsTab | null {
+function parseSettingsTab(raw: string | null): SettingsNavTab | null {
   if (!raw) return null;
   if (raw === "admin") return "project-defaults";
-  if ((SETTINGS_TABS as string[]).includes(raw)) return raw as SettingsTab;
+  if ((SETTINGS_TABS as string[]).includes(raw)) return raw as SettingsNavTab;
   return null;
 }
 
@@ -139,7 +135,10 @@ function SettingsPageContent() {
   const appHref = useAppHref();
   const admin = isAdmin(profile?.role);
   const { prefs, setPrefs } = useUserViewPrefs(profile?.id);
-  const [tab, setTab] = useState<SettingsTab>("account");
+  const viewPrefs = useLiveUserViewPrefs(profile?.id);
+  const showPageSideRail =
+    viewPrefs.navLayout === "top" || viewPrefs.navSidebarCollapsed;
+  const [tab, setTab] = useState<SettingsNavTab>("account");
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prefsBusy, setPrefsBusy] = useState(false);
@@ -306,38 +305,15 @@ function SettingsPageContent() {
     isPlatformAdmin ||
     (mode === "demo" && state.profiles.length > 1);
 
-  const canEditEmojis = canManage;
-
-  const tabs = useMemo(() => {
-    const items: { id: SettingsTab; label: string }[] = [
-      { id: "account", label: "Account" },
-      { id: "preferences", label: "Preferences" },
-    ];
-    if (canManage) {
-      items.push({ id: "members", label: "Members" });
-    }
-    if (admin) {
-      items.push(
-        { id: "project-defaults", label: "Project Defaults" },
-        { id: "currency", label: "Currency Settings" },
-        { id: "client-portal", label: "Client Portal" },
-      );
-    }
-    if (canEditEmojis) {
-      items.push({ id: "custom-emojis", label: "Custom Emojis" });
-    }
-    if (admin) {
-      items.push(
-        { id: "sharing", label: "Sharing" },
-        { id: "holidays", label: "Holidays" },
-      );
-    }
-    if (showAdvancedTab) {
-      items.push({ id: "advanced", label: "Advanced" });
-    }
-    items.push({ id: "integrations", label: "Integrations" });
-    return items;
-  }, [admin, canManage, canEditEmojis, showAdvancedTab]);
+  const tabs = useMemo(
+    () =>
+      settingsNavTabs({
+        canManage,
+        role: profile?.role,
+        showAdvanced: showAdvancedTab,
+      }),
+    [canManage, profile?.role, showAdvancedTab],
+  );
 
   useEffect(() => {
     if (!tabs.some((t) => t.id === tab)) setTab("account");
@@ -348,7 +324,7 @@ function SettingsPageContent() {
     if (t) setTab(t);
   }, [searchParams]);
 
-  function selectSettingsTab(next: SettingsTab) {
+  function selectSettingsTab(next: SettingsNavTab) {
     setTab(next);
     const params = new URLSearchParams(searchParams.toString());
     if (next === "account") params.delete("tab");
@@ -650,30 +626,38 @@ function SettingsPageContent() {
   return (
     <PageContainer className="overflow-y-auto">
       <PageHeader title="Settings" />
-      <div className="mx-auto flex max-w-5xl flex-col gap-4 py-3 sm:flex-row sm:items-start sm:gap-0 sm:py-5">
-        <nav
-          className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--border)] pb-2 sm:w-44 sm:flex-col sm:gap-0.5 sm:overflow-visible sm:border-b-0 sm:border-r sm:pb-0 sm:pr-3"
-          aria-label="Settings sections"
+      <SettingsMobileNav
+        tabs={tabs}
+        activeTab={tab}
+        onSelect={selectSettingsTab}
+        className="mt-3"
+      />
+      <div
+        className={cn(
+          "flex flex-col md:flex-row",
+          showPageSideRail && "md:gap-5",
+        )}
+      >
+        <aside
+          className={cn(
+            "sticky top-3 mt-3 hidden shrink-0 self-start overflow-hidden rounded-[var(--radius-md)] border bg-[var(--bg)] sm:top-5 sm:mt-5 md:block md:max-h-[calc(100dvh-10rem)]",
+            "transition-[width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none",
+            showPageSideRail
+              ? "w-64 border-[var(--border)] opacity-100"
+              : "pointer-events-none w-0 border-transparent opacity-0",
+          )}
+          aria-hidden={!showPageSideRail}
         >
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={cn(
-                "cursor-pointer rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap transition-colors",
-                tab === item.id
-                  ? "bg-[var(--row-hover)] font-medium text-[var(--text)]"
-                  : "text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
-              )}
-              aria-current={tab === item.id ? "page" : undefined}
-              onClick={() => selectSettingsTab(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+          <div className="flex h-full max-h-[calc(100dvh-10rem)] w-64 flex-col overflow-hidden">
+            <SettingsSideNav
+              tabs={tabs}
+              activeTab={tab}
+              onSelect={selectSettingsTab}
+            />
+          </div>
+        </aside>
 
-        <div className="min-w-0 flex-1 space-y-4 sm:pl-5">
+        <div className="min-w-0 flex-1 space-y-4 py-3 sm:py-5">
           {tab === "members" ? <MembersSettings /> : null}
           {tab === "account" ? (
             <>
@@ -1484,7 +1468,7 @@ function SettingsPageContent() {
             </Panel>
           ) : null}
 
-          {tab === "custom-emojis" && canEditEmojis ? (
+          {tab === "custom-emojis" && canManage ? (
             <Panel>
               <CustomEmojisSettings />
             </Panel>

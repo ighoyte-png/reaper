@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import {
+  BarChart3,
   Building2,
   Check,
   ChevronDown,
@@ -19,7 +20,10 @@ import { primaryNavLinks } from "@/components/nav/nav-links";
 import { PlatformAdminNavLink } from "@/components/nav/platform-admin-link";
 import { ProjectsClientNav } from "@/components/nav/projects-client-nav";
 import { reportNavLinks } from "@/components/nav/report-nav-links";
-import { settingsNavTabs } from "@/components/nav/settings-nav-tabs";
+import {
+  settingsNavRowClass,
+  settingsNavTabs,
+} from "@/components/nav/settings-nav-tabs";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { useTheme } from "@/components/theme/theme-provider";
 import { ExpandPanel } from "@/components/ui/expand-panel";
@@ -283,8 +287,21 @@ function AppSidebarInner() {
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
-        <nav className="flex flex-col gap-0.5 p-1.5" aria-label="Main">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-x-hidden",
+          openSection === "projects" && !collapsed
+            ? "overflow-hidden"
+            : "overflow-y-auto",
+        )}
+      >
+        <nav
+          className={cn(
+            "flex flex-col gap-0.5 p-1.5",
+            openSection === "projects" && !collapsed && "min-h-0 flex-1",
+          )}
+          aria-label="Main"
+        >
           {links.map((link) => {
             if (link.href === "/projects") {
               const Icon = link.icon;
@@ -304,10 +321,16 @@ function AppSidebarInner() {
                 );
               }
               return (
-                <div key={link.href}>
+                <div
+                  key={link.href}
+                  className={cn(
+                    openSection === "projects" &&
+                      "flex min-h-[12rem] flex-1 flex-col",
+                  )}
+                >
                   <button
                     type="button"
-                    className={sideLinkClass(projectsActive, false)}
+                    className={cn(sideLinkClass(projectsActive, false), "shrink-0")}
                     aria-expanded={openSection === "projects"}
                     onClick={() => toggleSection("projects")}
                   >
@@ -324,11 +347,16 @@ function AppSidebarInner() {
                       )}
                     />
                   </button>
-                  <ExpandPanel open={openSection === "projects"}>
-                    <div className="pb-1 pl-3">
-                      <div className="mt-0.5 max-h-[min(22rem,45dvh)] overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)]">
-                        <ProjectsClientNav includeFavorites={false} />
-                      </div>
+                  <ExpandPanel
+                    open={openSection === "projects"}
+                    className={
+                      openSection === "projects"
+                        ? "min-h-0 flex-1"
+                        : undefined
+                    }
+                  >
+                    <div className="flex min-h-0 flex-1 flex-col pb-1 pl-3">
+                      <ProjectsClientNav includeFavorites={false} />
                     </div>
                   </ExpandPanel>
                 </div>
@@ -379,6 +407,11 @@ function AppSidebarInner() {
                           false,
                         )}
                       >
+                        <BarChart3
+                          size={15}
+                          strokeWidth={1.75}
+                          className="shrink-0"
+                        />
                         <span className="min-w-0 flex-1 truncate">Overview</span>
                       </HoverPrefetchLink>
                       {reportNavLinks.map((r) => {
@@ -545,12 +578,18 @@ function AppSidebarInner() {
                           const href = appHref(`/settings?tab=${tab.id}`);
                           const active =
                             settingsActive && settingsTab === tab.id;
+                          const TabIcon = tab.icon;
                           return (
                             <Link
                               key={tab.id}
                               href={href}
-                              className={sideLinkClass(active, false)}
+                              className={settingsNavRowClass(active)}
                             >
+                              <TabIcon
+                                size={15}
+                                strokeWidth={1.75}
+                                className="shrink-0"
+                              />
                               <span className="min-w-0 flex-1 truncate">
                                 {tab.label}
                               </span>

@@ -112,7 +112,7 @@ export function ExpandPanel({
         }
       }}
     >
-      <div className="min-h-0 overflow-hidden">
+      <div className="flex min-h-0 flex-col overflow-hidden">
         {showContent ? children : null}
       </div>
     </div>

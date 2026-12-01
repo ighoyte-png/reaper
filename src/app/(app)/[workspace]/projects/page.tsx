@@ -146,7 +146,8 @@ function ProjectsPageContent() {
   const projectHref = useProjectHref();
   const { push } = useToast();
   const viewPrefs = useLiveUserViewPrefs(profile?.id);
-  const sidebarNav = viewPrefs.navLayout === "sidebar";
+  const showPageSideRail =
+    viewPrefs.navLayout === "top" || viewPrefs.navSidebarCollapsed;
   const isPhone = useIsPhone();
   const directoryLayout = isPhone ? "list" : viewPrefs.directoryLayout;
   const [editing, setEditing] = useState<Omit<Project, "organization_id"> | null>(
@@ -546,12 +547,26 @@ function ProjectsPageContent() {
           )}
         </div>
       ) : (
-        <div className="flex flex-col md:flex-row md:gap-5">
-          {!sidebarNav ? (
-            <aside className="sticky top-3 mt-3 hidden w-64 shrink-0 flex-col self-start overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] sm:top-5 sm:mt-5 md:flex md:max-h-[calc(100dvh-10rem)]">
+        <div
+          className={cn(
+            "flex flex-col md:flex-row",
+            showPageSideRail && "md:gap-5",
+          )}
+        >
+          <aside
+            className={cn(
+              "sticky top-3 mt-3 hidden shrink-0 self-start overflow-hidden rounded-[var(--radius-md)] border bg-[var(--bg)] sm:top-5 sm:mt-5 md:block md:max-h-[calc(100dvh-10rem)]",
+              "transition-[width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none",
+              showPageSideRail
+                ? "w-64 border-[var(--border)] opacity-100"
+                : "pointer-events-none w-0 border-transparent opacity-0",
+            )}
+            aria-hidden={!showPageSideRail}
+          >
+            <div className="flex h-full max-h-[calc(100dvh-10rem)] w-64 flex-col overflow-hidden">
               <ProjectsClientNav includeFavorites />
-            </aside>
-          ) : null}
+            </div>
+          </aside>
 
           <div className="min-w-0 py-3 sm:py-5 md:flex-1">
             <ProjectManagerFilterBar
