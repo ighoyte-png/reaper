@@ -16,7 +16,6 @@ import {
   HeartPulse,
   LayoutGrid,
   Megaphone,
-  MessageSquare,
   Milestone,
   Pencil,
   Pin,
@@ -28,6 +27,7 @@ import {
 } from "lucide-react";
 import { SchedulePie, type SchedulePieSlice } from "@/components/charts/schedule-pie";
 import { LeaveMonthCalendar } from "@/components/dashboard/leave-month-calendar";
+import { MentionsOrClickUpKpi } from "@/components/dashboard/mentions-or-clickup-kpi";
 import {
   NoticeCard,
   noticeCardActionClassName,
@@ -118,6 +118,7 @@ import {
   mentionTargetFromUnread,
   mentionUnreadKey,
 } from "@/lib/mentions";
+import { isAdmin } from "@/lib/auth/roles";
 import { cn } from "@/lib/cn";
 import type {
   Bulletin,
@@ -202,6 +203,7 @@ export default function DashboardPage() {
   const showOrgDashboard = (canManage || isPublicShare) && showingAsManager;
   /** Show team KPI strip only in true org-wide mode (not View As). */
   const showOrgKpis = showOrgDashboard;
+  const viewerIsAdmin = isAdmin(profile?.role);
 
   const showingAllTasks = showingAsManager;
   const viewedPersonId = effectivePersonId;
@@ -1261,25 +1263,10 @@ export default function DashboardPage() {
                 </KpiCard>
               ) : null}
 
-              <KpiCard
-                title="New Mentions"
-                icon={MessageSquare}
-                className={
-                  unreadMentionIds.size > 0
-                    ? "!border-0 bg-[var(--status-attention-wash)]"
-                    : undefined
-                }
-              >
-                <div
-                  className={cn(
-                    "text-sm font-semibold tabular-nums",
-                    unreadMentionIds.size > 0 &&
-                      "text-[var(--status-attention)]",
-                  )}
-                >
-                  {`${unreadMentionIds.size} to review`}
-                </div>
-              </KpiCard>
+              <MentionsOrClickUpKpi
+                unreadCount={unreadMentionIds.size}
+                isAdmin={viewerIsAdmin}
+              />
 
               <KpiCard
                 title="Overdue / Critical Tasks"
@@ -1315,25 +1302,10 @@ export default function DashboardPage() {
                   showPmHealthKpi && "max-md:order-1",
                 )}
               >
-                <KpiCard
-                  title="New Mentions"
-                  icon={MessageSquare}
-                  className={
-                    unreadMentionIds.size > 0
-                      ? "!border-0 bg-[var(--status-attention-wash)]"
-                      : undefined
-                  }
-                >
-                  <div
-                    className={cn(
-                      "text-sm font-semibold tabular-nums",
-                      unreadMentionIds.size > 0 &&
-                        "text-[var(--status-attention)]",
-                    )}
-                  >
-                    {`${unreadMentionIds.size} to review`}
-                  </div>
-                </KpiCard>
+                <MentionsOrClickUpKpi
+                  unreadCount={unreadMentionIds.size}
+                  isAdmin={viewerIsAdmin}
+                />
 
                 <KpiCard
                   title="Overdue / Critical Tasks"
