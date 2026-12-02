@@ -151,6 +151,35 @@ export function projectTimelineDatesChanged(
   );
 }
 
+/** Effective end of a PM row (weekly series end, else assignment end). */
+export function pmAssignmentSeriesEnd(a: Assignment): string {
+  if ((a.recurrence ?? "none") === "weekly" && a.recurrence_end_date) {
+    return a.recurrence_end_date;
+  }
+  return a.end_date;
+}
+
+/**
+ * True when replaceable PM rows no longer cover the project timeline
+ * (series ends before project end, or starts after project start).
+ */
+export function pmSeriesOutOfSyncWithTimeline(
+  replaceable: Assignment[],
+  startDate: string,
+  endDate: string,
+): boolean {
+  if (replaceable.length === 0) return false;
+  let minStart = replaceable[0]!.start_date;
+  let maxEnd = pmAssignmentSeriesEnd(replaceable[0]!);
+  for (let i = 1; i < replaceable.length; i++) {
+    const a = replaceable[i]!;
+    if (a.start_date < minStart) minStart = a.start_date;
+    const end = pmAssignmentSeriesEnd(a);
+    if (end > maxEnd) maxEnd = end;
+  }
+  return maxEnd < endDate || minStart > startDate;
+}
+
 /**
  * Mon–Fri template for the first project week, clipped to [start, end].
  * `recurrence_end_date` is the project end date.
@@ -328,7 +357,12 @@ export function resolvePmScheduleIntent(args: {
       const nextHours = roundAssignmentHours(pmDailyHours);
       const hoursChanged =
         existingHours == null || existingHours !== nextHours;
-      if (hoursChanged || datesChanged) {
+      const seriesStale = pmSeriesOutOfSyncWithTimeline(
+        replaceable,
+        startDate,
+        endDate,
+      );
+      if (hoursChanged || datesChanged || seriesStale) {
         return { kind: "overwrite", hours: pmDailyHours };
       }
       return { kind: "none" };
@@ -336,10 +370,17 @@ export function resolvePmScheduleIntent(args: {
     return { kind: "create", hours: pmDailyHours };
   }
 
-  if (datesChanged && replaceable.length > 0 && startDate && endDate) {
+  if (replaceable.length > 0 && startDate && endDate) {
     const winner = pickPmAssignmentWinner(replaceable);
     if (!winner) return { kind: "none" };
-    return { kind: "align", hours: winner.hours_per_day };
+    const seriesStale = pmSeriesOutOfSyncWithTimeline(
+      replaceable,
+      startDate,
+      endDate,
+    );
+    if (datesChanged || seriesStale) {
+      return { kind: "align", hours: winner.hours_per_day };
+    }
   }
 
   return { kind: "none" };

@@ -35,6 +35,7 @@ import { useUrlFilters } from "@/lib/hooks/use-url-filters";
 import { useViewAs } from "@/lib/view-as";
 import {
   findPmProjectAssignments,
+  projectTimelineDatesChanged,
   resolvePmScheduleIntent,
 } from "@/lib/domain/project-manager-schedule";
 import { sortClientsByName } from "@/lib/domain/sorting";
@@ -227,6 +228,10 @@ function ClientsPageContent() {
   const [createTemplateId, setCreateTemplateId] = useState("");
   const [pendingCreateApply, setPendingCreateApply] = useState(false);
   const [pmDailyHours, setPmDailyHours] = useState<number | null>(null);
+  const [pmBaselineDates, setPmBaselineDates] = useState<{
+    start_date: string | null;
+    end_date: string | null;
+  } | null>(null);
   const [pmPrompt, setPmPrompt] = useState<{
     kind: "overwrite" | "align";
     hours: number;
@@ -324,13 +329,16 @@ function ClientsPageContent() {
     setCreateTemplateId("");
     setPendingCreateApply(false);
     setPmDailyHours(null);
-    setProjectDraft(
-      emptyProject(
-        newId("proj"),
-        clientId,
-        state.organization_settings.currency_enabled,
-      ),
+    const draft = emptyProject(
+      newId("proj"),
+      clientId,
+      state.organization_settings.currency_enabled,
     );
+    setPmBaselineDates({
+      start_date: draft.start_date,
+      end_date: draft.end_date,
+    });
+    setProjectDraft(draft);
   }
 
   async function applyPmSchedule(
@@ -427,7 +435,7 @@ function ClientsPageContent() {
         startDate: project.start_date,
         endDate: project.end_date,
         existing,
-        datesChanged: false,
+        datesChanged: projectTimelineDatesChanged(pmBaselineDates, project),
         boundTasks: state.assignment_bound_tasks,
       });
 
@@ -437,6 +445,7 @@ function ClientsPageContent() {
         setContractorTerms({});
         setCreateTemplateId("");
         setPmDailyHours(null);
+        setPmBaselineDates(null);
       };
 
       if (intent.kind === "need_dates") {
@@ -1050,6 +1059,7 @@ function ClientsPageContent() {
               setCreateTemplateId("");
               setPendingCreateApply(false);
               setPmDailyHours(null);
+              setPmBaselineDates(null);
             }}
           />
         </Modal>

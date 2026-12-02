@@ -177,14 +177,18 @@ function ProjectsPageContent() {
     setContractorTerms({});
     setCreateTemplateId("");
     setPmDailyHours(null);
-    setPmBaselineDates(null);
-    setEditing({
+    const draft = {
       ...emptyProject(
         newId("proj"),
         state.organization_settings.currency_enabled,
       ),
       ...partial,
+    };
+    setPmBaselineDates({
+      start_date: draft.start_date,
+      end_date: draft.end_date,
     });
+    setEditing(draft);
   }
 
   function closeProjectForm() {

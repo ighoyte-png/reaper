@@ -430,6 +430,22 @@ function ProgressLineChart({
     return pathPiecesForValues(from, to, valueAt);
   }
 
+  /** Week-0 band is padL → xAt(0); seed the burn line from plot origin. */
+  function withWeek0Origin(
+    pieces: { d: string; band: StrokeBand }[],
+    getValue: (i: number) => number,
+  ): { d: string; band: StrokeBand }[] {
+    if (points.length <= 1) return pieces;
+    const v0 = getValue(0);
+    return [
+      {
+        d: `M ${padL.toFixed(1)} ${yAt(contractorBaseline).toFixed(1)} L ${xAt(0).toFixed(1)} ${yAt(v0).toFixed(1)}`,
+        band: bandAt(v0),
+      },
+      ...pieces,
+    ];
+  }
+
   const monthLabels = useMemo(() => {
     const groups: { key: string; label: string; start: number; end: number }[] =
       [];
@@ -529,8 +545,12 @@ function ProgressLineChart({
 
   const usedPieces = todaySplit
     ? [
+        // When today is in week 0, the todaySplit segment already starts at padL.
         ...(todaySplit.idx > 0
-          ? pathPiecesForValues(0, todaySplit.idx - 1, valueAt)
+          ? withWeek0Origin(
+              pathPiecesForValues(0, todaySplit.idx - 1, valueAt),
+              valueAt,
+            )
           : []),
         {
           d: `M ${todaySplit.x0.toFixed(1)} ${yAt(todaySplit.v0).toFixed(1)} L ${todaySplit.x.toFixed(1)} ${todaySplit.y.toFixed(1)}`,
@@ -538,7 +558,7 @@ function ProgressLineChart({
         },
       ]
     : handoffIdx >= 0
-      ? pathPiecesAtCap(0, handoffIdx)
+      ? withWeek0Origin(pathPiecesAtCap(0, handoffIdx), valueAt)
       : [];
 
   const futurePieces = todaySplit

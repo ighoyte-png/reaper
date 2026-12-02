@@ -4,6 +4,7 @@ import {
   buildPmScheduleAssignments,
   existingPmDailyHours,
   partitionPmProjectAssignments,
+  pmSeriesOutOfSyncWithTimeline,
   protectedPmOccurrenceDates,
   resolvePmScheduleIntent,
   snapPmTimelineToScheduleDays,
@@ -183,7 +184,12 @@ describe("resolvePmScheduleIntent with bound tasks", () => {
       ...base,
       pmDailyHours: 2,
       existing: [
-        assignment({ id: "pm-hours", hours_per_day: 2 }),
+        assignment({
+          id: "pm-hours",
+          hours_per_day: 2,
+          recurrence: "weekly",
+          recurrence_end_date: "2026-09-18",
+        }),
         assignment({ id: "prod", hours_per_day: 8 }),
       ],
       boundTasks: [{ assignment_id: "prod" }],
@@ -205,5 +211,99 @@ describe("resolvePmScheduleIntent with bound tasks", () => {
       boundTasks: [],
     });
     expect(intent).toEqual({ kind: "create", hours: 2 });
+  });
+
+  it("overwrites when hours unchanged but series ends before project end", () => {
+    const intent = resolvePmScheduleIntent({
+      ...base,
+      endDate: "2026-10-02",
+      pmDailyHours: 2,
+      existing: [
+        assignment({
+          id: "pm-hours",
+          hours_per_day: 2,
+          recurrence: "weekly",
+          start_date: "2026-08-24",
+          end_date: "2026-08-28",
+          recurrence_end_date: "2026-09-18",
+        }),
+      ],
+    });
+    expect(intent).toEqual({ kind: "overwrite", hours: 2 });
+  });
+
+  it("aligns when hours blank but series ends before project end", () => {
+    const intent = resolvePmScheduleIntent({
+      ...base,
+      endDate: "2026-10-02",
+      pmDailyHours: null,
+      existing: [
+        assignment({
+          id: "pm-hours",
+          hours_per_day: 2,
+          recurrence: "weekly",
+          start_date: "2026-08-24",
+          end_date: "2026-08-28",
+          recurrence_end_date: "2026-09-18",
+        }),
+      ],
+    });
+    expect(intent).toEqual({ kind: "align", hours: 2 });
+  });
+});
+
+describe("pmSeriesOutOfSyncWithTimeline", () => {
+  it("is false when weekly series covers project end", () => {
+    expect(
+      pmSeriesOutOfSyncWithTimeline(
+        [
+          assignment({
+            id: "pm",
+            start_date: "2026-08-24",
+            end_date: "2026-08-28",
+            recurrence: "weekly",
+            recurrence_end_date: "2026-09-18",
+          }),
+        ],
+        "2026-08-24",
+        "2026-09-18",
+      ),
+    ).toBe(false);
+  });
+
+  it("is true when series end is before project end", () => {
+    expect(
+      pmSeriesOutOfSyncWithTimeline(
+        [
+          assignment({
+            id: "pm",
+            start_date: "2026-08-24",
+            end_date: "2026-08-28",
+            recurrence: "weekly",
+            recurrence_end_date: "2026-09-18",
+          }),
+        ],
+        "2026-08-24",
+        "2026-10-02",
+      ),
+    ).toBe(true);
+  });
+
+  it("is true when series starts after project start", () => {
+    expect(
+      pmSeriesOutOfSyncWithTimeline(
+        [
+          assignment({
+            id: "pm",
+            start_date: "2026-08-31",
+            end_date: "2026-09-04",
+            recurrence: "weekly",
+            recurrence_end_date: "2026-09-18",
+          }),
+        ],
+        "2026-08-24",
+        "2026-09-18",
+      ),
+    ).toBe(true);
   });
 });
