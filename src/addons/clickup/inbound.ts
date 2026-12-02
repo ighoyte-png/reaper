@@ -300,6 +300,65 @@ function commentIdFromHistory(
   return null;
 }
 
+/** Normalize webhook endpoint for equality checks (trailing slash). */
+export function normalizeWebhookEndpoint(url: string): string {
+  return String(url ?? "").trim().replace(/\/$/, "");
+}
+
+/**
+ * ClickUp only allows one Space webhook config per app+space. When our stored
+ * webhook_id drifts (deleted elsewhere, recreate failed mid-flight), an orphan
+ * still blocks POST create with OAUTH_171. Match by space, or by our endpoint
+ * when space_id is missing from the list payload.
+ */
+export function findConflictingSpaceWebhooks(
+  hooks: cu.ClickUpWebhook[],
+  args: {
+    spaceId: string;
+    endpoint: string;
+    /** Stored id — always included so we delete before recreate. */
+    knownId?: string | null;
+  },
+): cu.ClickUpWebhook[] {
+  const spaceId = String(args.spaceId ?? "").trim();
+  const expected = normalizeWebhookEndpoint(args.endpoint);
+  const knownId = args.knownId ? String(args.knownId).trim() : "";
+  const out: cu.ClickUpWebhook[] = [];
+  const seen = new Set<string>();
+
+  for (const hook of hooks) {
+    const id = String(hook.id ?? hook.webhook_id ?? "").trim();
+    if (!id || seen.has(id)) continue;
+    const hookSpace = String(hook.space_id ?? "").trim();
+    const hookEndpoint = normalizeWebhookEndpoint(String(hook.endpoint ?? ""));
+    const isKnown = knownId !== "" && id === knownId;
+    const spaceMatch = spaceId !== "" && hookSpace !== "" && hookSpace === spaceId;
+    const endpointMatch =
+      expected !== "" && hookEndpoint !== "" && hookEndpoint === expected;
+    // Prefer space match. Endpoint-only match covers orphans with blank space_id.
+    if (isKnown || spaceMatch || (endpointMatch && (!hookSpace || hookSpace === spaceId))) {
+      seen.add(id);
+      out.push(hook);
+    }
+  }
+  return out;
+}
+
+async function deleteWebhookIdsQuietly(
+  auth: Awaited<ReturnType<typeof resolveOrgClickUpAuth>>,
+  ids: Iterable<string>,
+): Promise<void> {
+  for (const id of ids) {
+    const trimmed = String(id ?? "").trim();
+    if (!trimmed) continue;
+    try {
+      await cu.deleteWebhook(auth, trimmed);
+    } catch {
+      /* recreate path continues */
+    }
+  }
+}
+
 export async function ensureSpaceWebhook(args: {
   admin: SupabaseClient;
   orgId: string;
@@ -317,22 +376,79 @@ export async function ensureSpaceWebhook(args: {
 
   const auth = await resolveOrgClickUpAuth(admin, orgId);
   const endpoint = webhookEndpointUri(origin);
+  const teamId = settings.clickup_team_id.trim();
+  const spaceId = settings.space_id.trim();
+  const spaceIdBody = /^\d+$/.test(spaceId) ? Number(spaceId) : spaceId;
 
-  if (settings.webhook_id) {
-    try {
-      await cu.deleteWebhook(auth, settings.webhook_id);
-    } catch {
-      /* recreate below */
+  // Clear stored + any same-space / same-endpoint orphans before create.
+  // Otherwise ClickUp returns OAUTH_171 ("Webhook configuration already exists")
+  // when our remembered webhook_id no longer matches the live Space hook.
+  try {
+    const listed = await cu.listTeamWebhooks(auth, teamId);
+    const conflicts = findConflictingSpaceWebhooks(listed, {
+      spaceId,
+      endpoint,
+      knownId: settings.webhook_id,
+    });
+    await deleteWebhookIdsQuietly(
+      auth,
+      conflicts.map((h) => String(h.id ?? h.webhook_id ?? "")),
+    );
+  } catch {
+    if (settings.webhook_id) {
+      await deleteWebhookIdsQuietly(auth, [settings.webhook_id]);
     }
   }
 
-  const created = await cu.createWebhook(auth, settings.clickup_team_id, {
-    endpoint,
-    events: [...cu.CLICKUP_TASK_WEBHOOK_EVENTS],
-    space_id: /^\d+$/.test(settings.space_id)
-      ? Number(settings.space_id)
-      : settings.space_id,
-  });
+  let created: cu.ClickUpWebhook;
+  try {
+    created = await cu.createWebhook(auth, teamId, {
+      endpoint,
+      events: [...cu.CLICKUP_TASK_WEBHOOK_EVENTS],
+      space_id: spaceIdBody,
+    });
+  } catch (e) {
+    const isAlreadyExists =
+      e instanceof cu.ClickUpApiError &&
+      (e.ecode === "OAUTH_171" ||
+        /Webhook configuration already exists/i.test(e.body));
+    if (!isAlreadyExists) throw e;
+
+    // Race / partial list: wipe conflicts again then retry once.
+    const listed = await cu.listTeamWebhooks(auth, teamId);
+    const conflicts = findConflictingSpaceWebhooks(listed, {
+      spaceId,
+      endpoint,
+      knownId: settings.webhook_id,
+    });
+    await deleteWebhookIdsQuietly(
+      auth,
+      conflicts.map((h) => String(h.id ?? h.webhook_id ?? "")),
+    );
+    // Last resort: any webhook on our exact endpoint for this team.
+    const endpointOrphans = listed.filter((h) => {
+      const id = String(h.id ?? h.webhook_id ?? "").trim();
+      if (!id) return false;
+      if (conflicts.some((c) => String(c.id ?? c.webhook_id) === id)) {
+        return false;
+      }
+      return (
+        normalizeWebhookEndpoint(String(h.endpoint ?? "")) ===
+        normalizeWebhookEndpoint(endpoint)
+      );
+    });
+    await deleteWebhookIdsQuietly(
+      auth,
+      endpointOrphans.map((h) => String(h.id ?? h.webhook_id ?? "")),
+    );
+
+    created = await cu.createWebhook(auth, teamId, {
+      endpoint,
+      events: [...cu.CLICKUP_TASK_WEBHOOK_EVENTS],
+      space_id: spaceIdBody,
+    });
+  }
+
   const webhookId = created.id || created.webhook_id;
   if (!webhookId) throw new Error("ClickUp webhook response missing id");
   if (!created.secret) {

@@ -2,7 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import * as cu from "@/addons/clickup/client";
 import { resolveOrgClickUpAuth } from "@/addons/clickup/auth";
 import { loadSettings, upsertSettings, webhookEndpointUri } from "@/addons/clickup/db";
-import { ensureSpaceWebhook } from "@/addons/clickup/inbound";
+import {
+  ensureSpaceWebhook,
+  findConflictingSpaceWebhooks,
+  normalizeWebhookEndpoint,
+} from "@/addons/clickup/inbound";
 
 export type ClickUpWebhookLiveHealth = {
   webhookId: string | null;
@@ -13,6 +17,8 @@ export type ClickUpWebhookLiveHealth = {
   failCount: number | null;
   suspended: boolean;
   present: boolean;
+  /** When present=false, optional detail (e.g. orphan desync). */
+  statusReason?: string | null;
 };
 
 export type ClickUpInboundQueueEvent = {
@@ -67,7 +73,9 @@ function overallStatus(args: {
   if (!args.webhook.present) {
     return {
       status: "down",
-      statusReason: "Webhook is missing in ClickUp — heal to recreate",
+      statusReason:
+        args.webhook.statusReason ??
+        "Webhook is missing in ClickUp — heal to recreate",
     };
   }
   if (args.webhook.suspended || (args.webhook.failCount ?? 0) >= 100) {
@@ -215,54 +223,116 @@ export async function getOrgClickUpSyncHealth(args: {
     webhookId: settings.webhook_id,
   };
 
-  if (settings.webhook_enabled && settings.webhook_id && settings.clickup_team_id) {
+  if (settings.webhook_enabled && settings.clickup_team_id) {
     try {
       const auth = await resolveOrgClickUpAuth(admin, orgId);
-      const hook = await cu.getWebhook(
-        auth,
-        settings.webhook_id,
-        settings.clickup_team_id,
-      );
-      const endpoint = String(hook.endpoint ?? "").replace(/\/$/, "") || null;
-      const expected = expectedEndpoint.replace(/\/$/, "");
-      const healthStatus = String(hook.health?.status ?? hook.status ?? "")
-        .toLowerCase() || null;
-      const failCount =
-        typeof hook.health?.fail_count === "number"
-          ? hook.health.fail_count
-          : Number(hook.health?.fail_count ?? NaN);
-      const suspended =
-        healthStatus === "suspended" ||
-        String(hook.status ?? "").toLowerCase() === "suspended";
-      webhook = {
-        webhookId: String(hook.id ?? settings.webhook_id),
-        endpoint,
-        expectedEndpoint,
-        endpointMatch: endpoint ? endpoint === expected : null,
-        healthStatus,
-        failCount: Number.isFinite(failCount) ? failCount : null,
-        suspended,
-        present: true,
-      };
-      await upsertSettings(admin, orgId, {
-        last_webhook_check_at: new Date().toISOString(),
-      });
-    } catch (e) {
-      if (e instanceof cu.ClickUpApiError && e.status === 404) {
-        webhook = {
-          ...emptyWebhook,
-          webhookId: settings.webhook_id,
-          present: false,
-        };
+      const teamId = settings.clickup_team_id.trim();
+      const expected = normalizeWebhookEndpoint(expectedEndpoint);
+
+      if (settings.webhook_id) {
+        try {
+          const hook = await cu.getWebhook(auth, settings.webhook_id, teamId);
+          const endpoint =
+            normalizeWebhookEndpoint(String(hook.endpoint ?? "")) || null;
+          const healthStatus =
+            String(hook.health?.status ?? hook.status ?? "").toLowerCase() ||
+            null;
+          const failCount =
+            typeof hook.health?.fail_count === "number"
+              ? hook.health.fail_count
+              : Number(hook.health?.fail_count ?? NaN);
+          const suspended =
+            healthStatus === "suspended" ||
+            String(hook.status ?? "").toLowerCase() === "suspended";
+          webhook = {
+            webhookId: String(hook.id ?? settings.webhook_id),
+            endpoint,
+            expectedEndpoint,
+            endpointMatch: endpoint ? endpoint === expected : null,
+            healthStatus,
+            failCount: Number.isFinite(failCount) ? failCount : null,
+            suspended,
+            present: true,
+          };
+          await upsertSettings(admin, orgId, {
+            last_webhook_check_at: new Date().toISOString(),
+          });
+        } catch (e) {
+          if (!(e instanceof cu.ClickUpApiError && e.status === 404)) {
+            throw e;
+          }
+          // Stored id missing — look for a same-space orphan (OAUTH_171 trap).
+          const listed = await cu.listTeamWebhooks(auth, teamId);
+          const orphans = findConflictingSpaceWebhooks(listed, {
+            spaceId: String(settings.space_id ?? ""),
+            endpoint: expectedEndpoint,
+            knownId: null,
+          });
+          if (orphans.length > 0) {
+            const orphan = orphans[0]!;
+            const endpoint =
+              normalizeWebhookEndpoint(String(orphan.endpoint ?? "")) || null;
+            webhook = {
+              webhookId: String(orphan.id ?? orphan.webhook_id ?? ""),
+              endpoint,
+              expectedEndpoint,
+              endpointMatch: endpoint ? endpoint === expected : null,
+              healthStatus: String(
+                orphan.health?.status ?? orphan.status ?? "",
+              ).toLowerCase() || null,
+              failCount:
+                typeof orphan.health?.fail_count === "number"
+                  ? orphan.health.fail_count
+                  : null,
+              suspended:
+                String(orphan.health?.status ?? "").toLowerCase() ===
+                  "suspended" ||
+                String(orphan.status ?? "").toLowerCase() === "suspended",
+              present: false,
+              statusReason:
+                "ClickUp still has a Space webhook, but Reaper's stored id does not match — heal to recreate",
+            };
+          } else {
+            webhook = {
+              ...emptyWebhook,
+              webhookId: settings.webhook_id,
+              present: false,
+              statusReason:
+                "Webhook is missing in ClickUp — heal to recreate",
+            };
+          }
+          await upsertSettings(admin, orgId, {
+            last_webhook_check_at: new Date().toISOString(),
+          });
+        }
       } else {
-        const msg = e instanceof Error ? e.message : String(e);
+        const listed = await cu.listTeamWebhooks(auth, teamId);
+        const orphans = findConflictingSpaceWebhooks(listed, {
+          spaceId: String(settings.space_id ?? ""),
+          endpoint: expectedEndpoint,
+          knownId: null,
+        });
         webhook = {
           ...emptyWebhook,
-          webhookId: settings.webhook_id,
           present: false,
-          healthStatus: `error: ${msg.slice(0, 120)}`,
+          statusReason:
+            orphans.length > 0
+              ? "Orphan Space webhook exists in ClickUp without a Reaper id — heal to recreate"
+              : "Webhook is missing in ClickUp — heal to recreate",
         };
+        await upsertSettings(admin, orgId, {
+          last_webhook_check_at: new Date().toISOString(),
+        });
       }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      webhook = {
+        ...emptyWebhook,
+        webhookId: settings.webhook_id,
+        present: false,
+        healthStatus: `error: ${msg.slice(0, 120)}`,
+        statusReason: `Could not probe ClickUp webhook: ${msg.slice(0, 100)}`,
+      };
     }
   }
 

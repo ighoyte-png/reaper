@@ -5,10 +5,24 @@ import type { ClickUpAuth } from "@/addons/clickup/types";
 export class ClickUpApiError extends Error {
   status: number;
   body: string;
+  /** ClickUp error code when present (e.g. OAUTH_171). */
+  ecode: string | null;
   constructor(status: number, body: string) {
     super(`ClickUp API ${status}: ${body}`);
     this.status = status;
     this.body = body;
+    this.ecode = parseClickUpEcode(body);
+  }
+}
+
+function parseClickUpEcode(body: string): string | null {
+  try {
+    const parsed = JSON.parse(body) as { ECODE?: unknown; ecode?: unknown };
+    const code = parsed.ECODE ?? parsed.ecode;
+    return typeof code === "string" && code.trim() ? code.trim() : null;
+  } catch {
+    const m = /"ECODE"\s*:\s*"([^"]+)"/i.exec(body);
+    return m?.[1] ?? null;
   }
 }
 

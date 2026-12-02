@@ -302,14 +302,54 @@ async function main() {
     }
 
     console.log("Recreating webhook…");
-    if (row.webhook_id) {
-      await deleteWebhook(auth, row.webhook_id);
+    // Wipe stored id + any same-space / same-endpoint orphans. ClickUp returns
+    // OAUTH_171 ("already exists") when a Space hook survives with a new id.
+    const toDelete = new Set<string>();
+    if (row.webhook_id) toDelete.add(String(row.webhook_id));
+    for (const w of listed.webhooks) {
+      const id = w.id ? String(w.id) : "";
+      if (!id) continue;
+      const space = String(
+        (w as { space_id?: string | null }).space_id ?? "",
+      ).trim();
+      const ep = String(w.endpoint ?? "").replace(/\/$/, "");
+      if (space && space === String(row.space_id)) toDelete.add(id);
+      else if ((!space || space === String(row.space_id)) && ep === expectedEndpoint) {
+        toDelete.add(id);
+      }
     }
-    const created = await createWebhook(
+    for (const id of toDelete) {
+      const ok = await deleteWebhook(auth, id);
+      console.log("deleted", id, ok ? "ok" : "failed");
+    }
+    let created = await createWebhook(
       auth,
       row.clickup_team_id,
       row.space_id,
     );
+    if (!created.ok) {
+      const listedAgain = await listWebhooks(auth, row.clickup_team_id);
+      for (const w of listedAgain.webhooks) {
+        const id = w.id ? String(w.id) : "";
+        if (!id) continue;
+        const space = String(
+          (w as { space_id?: string | null }).space_id ?? "",
+        ).trim();
+        const ep = String(w.endpoint ?? "").replace(/\/$/, "");
+        if (
+          space === String(row.space_id) ||
+          ((!space || space === String(row.space_id)) && ep === expectedEndpoint)
+        ) {
+          await deleteWebhook(auth, id);
+          console.log("retry-deleted", id);
+        }
+      }
+      created = await createWebhook(
+        auth,
+        row.clickup_team_id,
+        row.space_id,
+      );
+    }
     if (!created.ok || !created.id || !created.secret) {
       console.log("CREATE failed:", created.status, created);
       continue;
