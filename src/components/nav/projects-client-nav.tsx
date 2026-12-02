@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { FavoritesSidebar } from "@/components/nav/favorites-sidebar";
@@ -13,11 +13,16 @@ import {
   sortClientsByName,
   sortProjectsByClientThenName,
 } from "@/lib/domain/sorting";
-import { useAppHref } from "@/lib/hooks/use-app-href";
+import {
+  resolveProjectBySlugs,
+  useAppHref,
+} from "@/lib/hooks/use-app-href";
 import { useUrlFilters } from "@/lib/hooks/use-url-filters";
 import { stripWorkspacePrefix } from "@/lib/paths";
+import { scrollIntoNearest } from "@/lib/scroll-into-nearest";
+import { UNCATEGORIZED_CLIENT_SLUG } from "@/lib/slug";
 import { useViewAs } from "@/lib/view-as";
-import type { ProjectStatus } from "@/lib/types";
+import type { Client, Project, ProjectStatus } from "@/lib/types";
 
 type ClientFilter = "all" | "none" | string;
 type StatusFilter = ProjectStatus | "all";
@@ -42,13 +47,39 @@ const VALID_STATUS = new Set<string>([
   "all",
 ]);
 
+const PROJECT_DETAIL_PATH =
+  /^\/projects\/([^/]+)\/([^/]+)(?:\/|$)/;
+
+/** Active client filter while viewing a project hub route. */
+function clientFilterFromProjectPath(
+  pathForNav: string,
+  clients: Client[],
+  projects: Project[],
+): ClientFilter | null {
+  const match = pathForNav.match(PROJECT_DETAIL_PATH);
+  if (!match) return null;
+  const clientSlug = match[1];
+  const projectSlug = match[2];
+  const project = resolveProjectBySlugs(
+    clients,
+    projects,
+    clientSlug,
+    projectSlug,
+  );
+  if (project) return project.client_id ?? "none";
+  if (clientSlug === UNCATEGORIZED_CLIENT_SLUG) return "none";
+  return clients.find((c) => c.slug === clientSlug)?.id ?? null;
+}
+
 function ClientNavButton({
+  clientKey,
   active,
   onClick,
   label,
   count,
   color,
 }: {
+  clientKey: string;
   active: boolean;
   onClick: () => void;
   label: string;
@@ -58,6 +89,7 @@ function ClientNavButton({
   return (
     <button
       type="button"
+      data-client-nav={clientKey}
       onClick={onClick}
       className={cn(
         "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
@@ -103,20 +135,48 @@ function ProjectsClientNavInner({
     { debounceMs: { q: 250 } },
   );
   const [offPageQuery, setOffPageQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (onProjectsList) setOffPageQuery("");
   }, [onProjectsList]);
 
   const query = onProjectsList ? filters.q : offPageQuery;
+  const projectClientFilter = useMemo(
+    () =>
+      onProjectsList
+        ? null
+        : clientFilterFromProjectPath(
+            pathForNav,
+            state.clients,
+            state.projects,
+          ),
+    [onProjectsList, pathForNav, state.clients, state.projects],
+  );
   const clientFilter = (
-    onProjectsList ? filters.client : "all"
+    onProjectsList ? filters.client : (projectClientFilter ?? "all")
   ) as ClientFilter;
   const statusFilter = (
     onProjectsList && VALID_STATUS.has(filters.status)
       ? filters.status
       : "active"
   ) as StatusFilter;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      // Skip hidden mounts (e.g. collapsed page rail while app sidebar is open).
+      if (root.getClientRects().length === 0) return;
+      const el = root.querySelector(
+        `[data-client-nav="${CSS.escape(clientFilter)}"]`,
+      );
+      if (el instanceof HTMLElement) {
+        scrollIntoNearest(el, { behavior: "smooth", block: "nearest" });
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [clientFilter, pathForNav]);
 
   const scopePersonId = effectivePersonId ?? myPerson?.id ?? null;
 
@@ -235,7 +295,10 @@ function ProjectsClientNavInner({
   }, [offPageQuery, onProjectsList]);
 
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+    <div
+      ref={rootRef}
+      className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}
+    >
       <div className="shrink-0 border-b border-[var(--border)] p-2">
         <label className="relative block">
           <Search
@@ -257,6 +320,7 @@ function ProjectsClientNavInner({
         {includeFavorites ? <FavoritesSidebar /> : null}
         <nav className="space-y-0.5 p-2" aria-label="Clients">
           <ClientNavButton
+            clientKey="all"
             active={clientFilter === "all"}
             onClick={() => applyFilter("client", "all")}
             label="All clients"
@@ -265,6 +329,7 @@ function ProjectsClientNavInner({
           {sidebarClients.map((client) => (
             <ClientNavButton
               key={client.id}
+              clientKey={client.id}
               active={clientFilter === client.id}
               onClick={() => applyFilter("client", client.id)}
               label={client.name}
@@ -272,8 +337,10 @@ function ProjectsClientNavInner({
               color={client.color}
             />
           ))}
-          {(clientCounts.get("none") ?? 0) > 0 ? (
+          {(clientCounts.get("none") ?? 0) > 0 ||
+          clientFilter === "none" ? (
             <ClientNavButton
+              clientKey="none"
               active={clientFilter === "none"}
               onClick={() => applyFilter("client", "none")}
               label="No client"
