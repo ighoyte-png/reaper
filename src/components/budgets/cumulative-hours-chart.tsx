@@ -878,6 +878,16 @@ function ProgressLineChart({
           />
         ))}
 
+        {points.length > 1 ? (
+          <circle
+            cx={padL}
+            cy={yAt(contractorBaseline)}
+            r={hoverIdx === 0 ? 3.5 : 2}
+            fill={strokeFor(bandAt(contractorBaseline))}
+            className="pointer-events-none"
+          />
+        ) : null}
+
         {points.map((p, i) => {
           const cx = xAt(i);
           const vertexVal = vertexValueAt(i);
