@@ -15,12 +15,15 @@ export function notifyClickUpProjectSyncChanged(): void {
  * Synced project ids + ClickUp folder URLs (empty when addon off / demo).
  */
 export function useClickUpSyncedProjectIds(): {
+  /** True when the org ClickUp addon is enabled. */
+  addonEnabled: boolean;
   syncedIds: Set<string>;
   /** projectId → ClickUp folder overview URL when link + team are known. */
   syncedHrefs: Map<string, string>;
   ready: boolean;
   refresh: () => void;
 } {
+  const [addonEnabled, setAddonEnabled] = useState(false);
   const [syncedIds, setSyncedIds] = useState<Set<string>>(() => new Set());
   const [syncedHrefs, setSyncedHrefs] = useState<Map<string, string>>(
     () => new Map(),
@@ -32,19 +35,23 @@ export function useClickUpSyncedProjectIds(): {
       try {
         const res = await fetch("/api/addons/clickup/synced-projects");
         if (!res.ok) {
+          setAddonEnabled(false);
           setSyncedIds(new Set());
           setSyncedHrefs(new Map());
           setReady(true);
           return;
         }
         const json = (await res.json()) as {
+          enabled?: boolean;
           projectIds?: string[];
           links?: Record<string, string>;
         };
+        setAddonEnabled(Boolean(json.enabled));
         setSyncedIds(new Set(json.projectIds ?? []));
         setSyncedHrefs(new Map(Object.entries(json.links ?? {})));
         setReady(true);
       } catch {
+        setAddonEnabled(false);
         setSyncedIds(new Set());
         setSyncedHrefs(new Map());
         setReady(true);
@@ -65,5 +72,5 @@ export function useClickUpSyncedProjectIds(): {
     };
   }, [refresh]);
 
-  return { syncedIds, syncedHrefs, ready, refresh };
+  return { addonEnabled, syncedIds, syncedHrefs, ready, refresh };
 }

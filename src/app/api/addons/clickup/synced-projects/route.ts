@@ -14,8 +14,10 @@ export async function GET(request: Request) {
     const orgId = auth.caller.organization_id;
 
     const settings = await loadSettings(auth.admin, orgId);
-    if (!settings?.enabled) {
+    const enabled = Boolean(settings?.enabled);
+    if (!enabled) {
       return NextResponse.json({
+        enabled: false,
         projectIds: [] as string[],
         links: {} as Record<string, string>,
       });
@@ -49,7 +51,7 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({ projectIds, links });
+    return NextResponse.json({ enabled: true, projectIds, links });
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Failed" },

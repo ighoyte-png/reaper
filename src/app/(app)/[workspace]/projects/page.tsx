@@ -87,7 +87,7 @@ function emptyProject(id: string, currencyEnabled = false): Omit<Project, "organ
 }
 
 type ClientFilter = "all" | "none" | string;
-type StatusFilter = ProjectStatus | "all";
+type StatusFilter = ProjectStatus | "all" | "clickup";
 
 const STATUS_TABS: { id: StatusFilter; label: string }[] = [
   { id: "active", label: "Active" },
@@ -109,7 +109,7 @@ const PROJECT_FILTER_DEFAULTS: {
   pm: "all",
 };
 
-const VALID_STATUS = new Set<string>(STATUS_TABS.map((t) => t.id));
+const BASE_VALID_STATUS = new Set<string>(STATUS_TABS.map((t) => t.id));
 
 export default function ProjectsPage() {
   return (
@@ -137,8 +137,20 @@ function ProjectsPageContent() {
     deleteProjectContractorExpense,
   } = useData();
   const { burns, ready: burnsReady } = useProjectBurnsMap();
-  const { syncedIds: clickupSyncedIds, syncedHrefs: clickupSyncedHrefs } =
-    useClickUpSyncedProjectIds();
+  const {
+    addonEnabled: clickupAddonEnabled,
+    syncedIds: clickupSyncedIds,
+    syncedHrefs: clickupSyncedHrefs,
+  } = useClickUpSyncedProjectIds();
+  const validStatus = useMemo(() => {
+    const next = new Set(BASE_VALID_STATUS);
+    if (clickupAddonEnabled) next.add("clickup");
+    return next;
+  }, [clickupAddonEnabled]);
+  const statusTabs = useMemo(() => {
+    if (!clickupAddonEnabled) return STATUS_TABS;
+    return [...STATUS_TABS, { id: "clickup" as const, label: "ClickUp" }];
+  }, [clickupAddonEnabled]);
   const { effectiveCanManage, effectivePersonId, showingAsManager } =
     useViewAs();
   const canManage = effectiveCanManage;
@@ -208,7 +220,7 @@ function ProjectsPageContent() {
   const query = filters.q;
   const clientFilter = filters.client as ClientFilter;
   const statusFilter = (
-    VALID_STATUS.has(filters.status) ? filters.status : "active"
+    validStatus.has(filters.status) ? filters.status : "active"
   ) as StatusFilter;
 
   const scopePersonId = effectivePersonId ?? myPerson?.id ?? null;
@@ -239,8 +251,11 @@ function ProjectsPageContent() {
 
   const statusScopedProjects = useMemo(() => {
     if (statusFilter === "all") return visibleProjects;
+    if (statusFilter === "clickup") {
+      return visibleProjects.filter((p) => clickupSyncedIds.has(p.id));
+    }
     return visibleProjects.filter((p) => p.status === statusFilter);
-  }, [visibleProjects, statusFilter]);
+  }, [visibleProjects, statusFilter, clickupSyncedIds]);
 
   // From all visible projects (not status-scoped) so the filter stays
   // available when a status tab has no PM-assigned projects. Hidden unless ≥2.
@@ -260,11 +275,11 @@ function ProjectsPageContent() {
     ) {
       patch.client = "all";
     }
-    if (!VALID_STATUS.has(filters.status)) {
+    if (!validStatus.has(filters.status)) {
       patch.status = "active";
     }
     if (Object.keys(patch).length) setFilters(patch);
-  }, [clientFilter, filters.status, state.clients, setFilters]);
+  }, [clientFilter, filters.status, state.clients, setFilters, validStatus]);
 
   const projects = sortProjectsByClientThenName(
     statusScopedProjects,
@@ -278,10 +293,21 @@ function ProjectsPageContent() {
     [clients],
   );
 
-  const archivedCount = useMemo(
-    () => visibleProjects.filter((p) => p.status === "archived").length,
-    [visibleProjects],
-  );
+  const statusTabCounts = useMemo(() => {
+    const counts: Record<StatusFilter, number> = {
+      active: 0,
+      on_hold: 0,
+      completed: 0,
+      archived: 0,
+      all: visibleProjects.length,
+      clickup: 0,
+    };
+    for (const project of visibleProjects) {
+      counts[project.status] += 1;
+      if (clickupSyncedIds.has(project.id)) counts.clickup += 1;
+    }
+    return counts;
+  }, [visibleProjects, clickupSyncedIds]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -581,24 +607,25 @@ function ProjectsPageContent() {
             />
 
             <div className="mb-4 flex flex-wrap items-center gap-1">
-              {STATUS_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilter("status", tab.id)}
-                  className={cn(
-                    "inline-flex h-8 cursor-pointer items-center rounded-md border px-3 text-xs transition-colors",
-                    statusFilter === tab.id
-                      ? "border-[var(--text)] bg-[var(--bg-elevated)] font-medium text-[var(--text)]"
-                      : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)]",
-                  )}
-                >
-                  {tab.label}
-                  {tab.id === "archived" && archivedCount > 0
-                    ? ` (${archivedCount})`
-                    : ""}
-                </button>
-              ))}
+              {statusTabs.map((tab) => {
+                const count = statusTabCounts[tab.id] ?? 0;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter("status", tab.id)}
+                    className={cn(
+                      "inline-flex h-8 cursor-pointer items-center rounded-md border px-3 text-xs transition-colors",
+                      statusFilter === tab.id
+                        ? "border-[var(--text)] bg-[var(--bg-elevated)] font-medium text-[var(--text)]"
+                        : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)]",
+                    )}
+                  >
+                    {tab.label}
+                    {count > 0 ? ` (${count})` : ""}
+                  </button>
+                );
+              })}
               <ListCardsViewToggle
                 className="ml-auto"
                 value={directoryLayout}
