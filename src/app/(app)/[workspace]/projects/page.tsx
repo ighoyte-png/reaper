@@ -337,20 +337,26 @@ function ProjectsPageContent() {
   );
 
   const statusTabCounts = useMemo(() => {
+    const scoped =
+      managerFilter === "all"
+        ? visibleProjects
+        : visibleProjects.filter(
+            (p) => p.manager_person_id === managerFilter,
+          );
     const counts: Record<StatusFilter, number> = {
       active: 0,
       on_hold: 0,
       completed: 0,
       archived: 0,
-      all: visibleProjects.length,
+      all: scoped.length,
       clickup: 0,
     };
-    for (const project of visibleProjects) {
+    for (const project of scoped) {
       counts[project.status] += 1;
       if (clickupSyncedIds.has(project.id)) counts.clickup += 1;
     }
     return counts;
-  }, [visibleProjects, clickupSyncedIds]);
+  }, [visibleProjects, clickupSyncedIds, managerFilter]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
