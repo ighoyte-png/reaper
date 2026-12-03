@@ -6,7 +6,10 @@ import { Field } from "@/components/ui/form";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/components/toast/toast-provider";
-import type { AddonClickupProjectSyncRow, ReconcileSummary } from "@/addons/clickup/types";
+import type {
+  AddonClickupProjectSyncRow,
+  ReconcileSummary,
+} from "@/addons/clickup/types";
 import Link from "next/link";
 import { notifyClickUpProjectSyncChanged } from "@/addons/clickup/use-synced-project-ids";
 import { useAppHref } from "@/lib/hooks/use-app-href";
@@ -69,6 +72,9 @@ export function ClickUpProjectSyncToggle({
     name: string;
     path: string;
   } | null>(null);
+  const [folderUnreachable, setFolderUnreachable] = useState(false);
+  const [workspaceUnreachable, setWorkspaceUnreachable] = useState(false);
+  const [connectionReason, setConnectionReason] = useState<string | null>(null);
   const [linkMode, setLinkMode] = useState<"create" | "link">("create");
   const [folderId, setFolderId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,6 +87,25 @@ export function ClickUpProjectSyncToggle({
       ...folderSelectOptions(folders),
     ],
     [folders],
+  );
+
+  const applyProjectSyncPayload = useCallback(
+    (pJson: {
+      sync?: AddonClickupProjectSyncRow | null;
+      clickup_folder?: { id: string; name: string; path: string } | null;
+      folder_unreachable?: boolean;
+      workspace_unreachable?: boolean;
+      connection_reason?: string | null;
+    }) => {
+      setSync(pJson.sync ?? null);
+      setSummary(pJson.sync?.last_reconcile_summary ?? null);
+      setLinkedFolder(pJson.clickup_folder ?? null);
+      setFolderUnreachable(Boolean(pJson.folder_unreachable));
+      setWorkspaceUnreachable(Boolean(pJson.workspace_unreachable));
+      setConnectionReason(pJson.connection_reason ?? null);
+      if (pJson.sync?.link_mode === "link") setLinkMode("link");
+    },
+    [],
   );
 
   const refresh = useCallback(async () => {
@@ -104,16 +129,13 @@ export function ClickUpProjectSyncToggle({
     );
     const pJson = await pRes.json();
     if (pRes.ok) {
-      setSync(pJson.sync);
-      setSummary(pJson.sync?.last_reconcile_summary ?? null);
-      setLinkedFolder(pJson.clickup_folder ?? null);
-      if (pJson.sync?.link_mode === "link") setLinkMode("link");
+      applyProjectSyncPayload(pJson);
     }
     const fRes = await fetch("/api/addons/clickup/folders");
     const fJson = await fRes.json();
     if (fRes.ok) setFolders(fJson.folders ?? []);
     setLoaded(true);
-  }, [projectId]);
+  }, [applyProjectSyncPayload, projectId]);
 
   useEffect(() => {
     void refresh().catch(() => setLoaded(true));
@@ -141,33 +163,48 @@ export function ClickUpProjectSyncToggle({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Sync failed");
-      setSync(json.sync);
-      setSummary(json.summary ?? null);
-      setLinkedFolder(json.clickup_folder ?? null);
+      applyProjectSyncPayload(json);
       notifyClickUpProjectSyncChanged();
       push("ClickUp sync enabled — reconcile finished", "success");
       void fetch("/api/addons/clickup/process-outbox", { method: "POST" });
     } catch (e) {
       push(e instanceof Error ? e.message : "Failed", "warning");
+      void refresh().catch(() => {});
     } finally {
       setBusy(false);
     }
   }
 
-  async function disableSync() {
+  async function disconnectSync() {
     setBusy(true);
     try {
       const res = await fetch("/api/addons/clickup/project-sync", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, enabled: false }),
+        body: JSON.stringify({
+          projectId,
+          enabled: false,
+          disconnect: true,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Failed");
-      setSync(json.sync);
-      setLinkedFolder(null);
+      applyProjectSyncPayload({
+        ...json,
+        sync: json.sync ?? {
+          organization_id: "",
+          project_id: projectId,
+          enabled: false,
+          link_mode: null,
+          reconciling: false,
+          last_reconcile_summary: null,
+          last_error: null,
+          updated_at: new Date().toISOString(),
+        },
+      });
+      setSummary(null);
       notifyClickUpProjectSyncChanged();
-      push("ClickUp sync turned off for this project", "success");
+      push("Disconnected from ClickUp — local project kept", "success");
     } catch (e) {
       push(e instanceof Error ? e.message : "Failed", "warning");
     } finally {
@@ -190,19 +227,22 @@ export function ClickUpProjectSyncToggle({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Re-sync failed");
-      setSync(json.sync);
-      setSummary(json.summary ?? null);
-      setLinkedFolder(json.clickup_folder ?? null);
+      applyProjectSyncPayload(json);
       notifyClickUpProjectSyncChanged();
       push("Re-sync complete", "success");
     } catch (e) {
       push(e instanceof Error ? e.message : "Failed", "warning");
+      void refresh().catch(() => {});
     } finally {
       setBusy(false);
     }
   }
 
   const on = Boolean(sync?.enabled);
+  const reconciling = Boolean(sync?.reconciling);
+  const broken = folderUnreachable || workspaceUnreachable;
+  // Never lock the user out of disconnect (stuck reconciling / dead account).
+  const canDisconnect = on || reconciling || broken || Boolean(linkedFolder);
 
   return (
     <div className="mt-4 rounded-md border border-[var(--border)] p-3">
@@ -210,15 +250,15 @@ export function ClickUpProjectSyncToggle({
         <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
           <Checkbox
             checked={on}
-            disabled={busy || sync?.reconciling}
+            disabled={busy || (reconciling && !on)}
             onChange={(e) => {
               if (e.target.checked) void enableSync();
-              else void disableSync();
+              else void disconnectSync();
             }}
           />
           Sync to ClickUp
         </label>
-        {sync?.reconciling ? (
+        {reconciling ? (
           <span className="text-xs text-[var(--text-muted)]">Reconciling…</span>
         ) : null}
       </div>
@@ -231,6 +271,24 @@ export function ClickUpProjectSyncToggle({
         dates, move/delete those tasks, or create into those lists.
         List order stays in Reaper — ClickUp’s API cannot set task position.
       </p>
+
+      {broken || (reconciling && on) ? (
+        <div className="mt-3 rounded-md border border-[var(--status-over)]/40 bg-[var(--status-over)]/10 p-2 text-xs text-[var(--status-over)]">
+          {broken ? (
+            <p>
+              {connectionReason ??
+                "ClickUp connection for this project is broken (folder or account unreachable)."}{" "}
+              Disconnect to clear the stuck sync, then re-enable against a live
+              ClickUp workspace if needed.
+            </p>
+          ) : (
+            <p>
+              Reconcile is still running or was interrupted. You can disconnect
+              now to clear the lock if ClickUp is gone.
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {!on ? (
         <div className="mt-3 space-y-2">
@@ -262,13 +320,16 @@ export function ClickUpProjectSyncToggle({
           <p className="text-sm text-[var(--text)]">
             <span className="text-[var(--text-muted)]">Synced folder: </span>
             {linkedFolder?.path ?? "Not linked yet"}
+            {folderUnreachable ? (
+              <span className="text-[var(--status-over)]"> (unreachable)</span>
+            ) : null}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              disabled={busy}
+              disabled={busy || reconciling || broken}
               onClick={() => void resync()}
             >
               Re-sync now
@@ -276,6 +337,24 @@ export function ClickUpProjectSyncToggle({
           </div>
         </div>
       )}
+
+      {canDisconnect ? (
+        <div className="mt-3">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void disconnectSync()}
+          >
+            Disconnect from ClickUp
+          </Button>
+          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            Clears the ClickUp link and sync lock for this project. Does not
+            delete the Reaper project.
+          </p>
+        </div>
+      ) : null}
 
       {summary ? (
         <div className="mt-2 space-y-1 text-xs text-[var(--text-muted)]">

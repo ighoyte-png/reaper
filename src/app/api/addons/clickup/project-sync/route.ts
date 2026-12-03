@@ -1,9 +1,23 @@
 import { NextResponse } from "next/server";
 import { requireClickUpManagerApi } from "@/addons/clickup/api-auth";
-import { resolveOrgClickUpAuth } from "@/addons/clickup/auth";
-import { getFolder, getFolders, type ClickUpFolder } from "@/addons/clickup/client";
+import {
+  isInvalidTokenClickUpError,
+  isNotFoundClickUpError,
+  isUnauthorizedClickUpError,
+  resolveOrgClickUpAuth,
+} from "@/addons/clickup/auth";
+import {
+  getFolder,
+  getFolders,
+  type ClickUpFolder,
+} from "@/addons/clickup/client";
 import { getLink, loadSettings } from "@/addons/clickup/db";
-import { reconcileProject, processOutbox } from "@/addons/clickup/sync";
+import {
+  disconnectProjectClickUpSync,
+  isStaleProjectReconciling,
+  processOutbox,
+  reconcileProject,
+} from "@/addons/clickup/sync";
 import type { ReconcileSummary } from "@/addons/clickup/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -33,40 +47,149 @@ function folderPathLabel(
   return { name: leaf.name, path: parts.join(" › ") };
 }
 
-async function resolveLinkedFolder(
-  admin: SupabaseClient,
-  orgId: string,
-  projectId: string,
-): Promise<ClickUpLinkedFolder | null> {
+async function resolveLinkedFolder(args: {
+  admin: SupabaseClient;
+  orgId: string;
+  projectId: string;
+}): Promise<{
+  clickup_folder: ClickUpLinkedFolder | null;
+  folder_unreachable: boolean;
+  workspace_unreachable: boolean;
+  connection_reason: string | null;
+}> {
+  const { admin, orgId, projectId } = args;
   const folderId = await getLink(admin, orgId, "project", projectId);
-  if (!folderId) return null;
+  if (!folderId) {
+    return {
+      clickup_folder: null,
+      folder_unreachable: false,
+      workspace_unreachable: false,
+      connection_reason: null,
+    };
+  }
 
   const settings = await loadSettings(admin, orgId);
   if (!settings?.space_id) {
-    return { id: folderId, name: folderId, path: folderId };
+    return {
+      clickup_folder: { id: folderId, name: folderId, path: folderId },
+      folder_unreachable: true,
+      workspace_unreachable: false,
+      connection_reason:
+        "ClickUp Space is not configured — disconnect and reconnect after setup",
+    };
+  }
+
+  let auth;
+  try {
+    auth = await resolveOrgClickUpAuth(admin, orgId);
+  } catch (e) {
+    return {
+      clickup_folder: { id: folderId, name: folderId, path: folderId },
+      folder_unreachable: true,
+      workspace_unreachable: true,
+      connection_reason:
+        e instanceof Error
+          ? e.message
+          : "ClickUp credentials unavailable — disconnect this project",
+    };
   }
 
   try {
-    const cuAuth = await resolveOrgClickUpAuth(admin, orgId);
-    try {
-      const folders = await getFolders(cuAuth, settings.space_id);
-      const labeled = folderPathLabel(folders, folderId);
-      if (labeled) {
-        return { id: folderId, name: labeled.name, path: labeled.path };
-      }
-    } catch {
-      /* fall through to single-folder fetch */
+    const folders = await getFolders(auth, settings.space_id);
+    const labeled = folderPathLabel(folders, folderId);
+    if (labeled) {
+      return {
+        clickup_folder: {
+          id: folderId,
+          name: labeled.name,
+          path: labeled.path,
+        },
+        folder_unreachable: false,
+        workspace_unreachable: false,
+        connection_reason: null,
+      };
     }
-    try {
-      const folder = await getFolder(cuAuth, folderId);
-      const name = folder.name?.trim() || folderId;
-      return { id: folderId, name, path: name };
-    } catch {
-      return { id: folderId, name: folderId, path: folderId };
+  } catch (e) {
+    if (
+      isUnauthorizedClickUpError(e) ||
+      isInvalidTokenClickUpError(e) ||
+      isNotFoundClickUpError(e)
+    ) {
+      return {
+        clickup_folder: { id: folderId, name: folderId, path: folderId },
+        folder_unreachable: true,
+        workspace_unreachable: true,
+        connection_reason:
+          "ClickUp workspace is unreachable (account cancelled, token revoked, or Space deleted)",
+      };
     }
-  } catch {
-    return { id: folderId, name: folderId, path: folderId };
+    /* fall through to single-folder fetch */
   }
+
+  try {
+    const folder = await getFolder(auth, folderId);
+    const name = folder.name?.trim() || folderId;
+    return {
+      clickup_folder: { id: folderId, name, path: name },
+      folder_unreachable: false,
+      workspace_unreachable: false,
+      connection_reason: null,
+    };
+  } catch (e) {
+    const reason = isNotFoundClickUpError(e)
+      ? "Synced ClickUp folder is missing or deleted"
+      : isUnauthorizedClickUpError(e) || isInvalidTokenClickUpError(e)
+        ? "ClickUp workspace is unreachable (account cancelled or token revoked)"
+        : "Could not verify the synced ClickUp folder";
+    return {
+      clickup_folder: { id: folderId, name: folderId, path: folderId },
+      folder_unreachable: true,
+      workspace_unreachable:
+        isUnauthorizedClickUpError(e) || isInvalidTokenClickUpError(e),
+      connection_reason: reason,
+    };
+  }
+}
+
+async function clearStaleReconcilingLock(
+  admin: SupabaseClient,
+  orgId: string,
+  projectId: string,
+  row: {
+    reconciling?: boolean | null;
+    updated_at?: string | null;
+  } | null,
+): Promise<{
+  cleared: boolean;
+  row: Record<string, unknown> | null;
+}> {
+  if (!row?.reconciling) {
+    return { cleared: false, row: row as Record<string, unknown> | null };
+  }
+  if (!isStaleProjectReconciling(row.updated_at)) {
+    return { cleared: false, row: row as Record<string, unknown> | null };
+  }
+
+  const now = new Date().toISOString();
+  await admin
+    .from("addon_clickup_project_sync")
+    .update({
+      reconciling: false,
+      last_error:
+        "Reconcile interrupted or timed out. Disconnect if ClickUp is gone, or Re-sync to retry.",
+      updated_at: now,
+    })
+    .eq("organization_id", orgId)
+    .eq("project_id", projectId);
+
+  const { data } = await admin
+    .from("addon_clickup_project_sync")
+    .select("*")
+    .eq("organization_id", orgId)
+    .eq("project_id", projectId)
+    .maybeSingle();
+
+  return { cleared: true, row: (data as Record<string, unknown> | null) ?? null };
 }
 
 export async function GET(request: Request) {
@@ -78,17 +201,27 @@ export async function GET(request: Request) {
     if (!projectId) {
       return NextResponse.json({ error: "projectId required" }, { status: 400 });
     }
-    const { data } = await auth.admin
+    const { data: raw } = await auth.admin
       .from("addon_clickup_project_sync")
       .select("*")
       .eq("organization_id", auth.caller.organization_id)
       .eq("project_id", projectId)
       .maybeSingle();
-    const clickup_folder = await resolveLinkedFolder(
+
+    const stale = await clearStaleReconcilingLock(
       auth.admin,
       auth.caller.organization_id,
       projectId,
+      raw,
     );
+    const data = stale.row ?? raw;
+
+    const linked = await resolveLinkedFolder({
+      admin: auth.admin,
+      orgId: auth.caller.organization_id,
+      projectId,
+    });
+
     return NextResponse.json({
       sync: data ?? {
         organization_id: auth.caller.organization_id,
@@ -99,7 +232,11 @@ export async function GET(request: Request) {
         last_reconcile_summary: null,
         last_error: null,
       },
-      clickup_folder,
+      clickup_folder: linked.clickup_folder,
+      folder_unreachable: linked.folder_unreachable,
+      workspace_unreachable: linked.workspace_unreachable,
+      connection_reason: linked.connection_reason,
+      reconciling_stale_cleared: stale.cleared,
     });
   } catch (e) {
     return NextResponse.json(
@@ -119,6 +256,8 @@ export async function PUT(request: Request) {
       link_mode?: "link" | "create";
       link_clickup_folder_id?: string | null;
       resync?: boolean;
+      /** Fully clear links + stuck reconciling (for cancelled ClickUp accounts). */
+      disconnect?: boolean;
     };
     const projectId = body.projectId?.trim();
     if (!projectId) {
@@ -154,7 +293,30 @@ export async function PUT(request: Request) {
 
     const enabling = body.enabled === true;
     const resync = body.resync === true;
+    const disconnect =
+      body.disconnect === true || body.enabled === false;
     const linkMode = body.link_mode ?? "create";
+
+    if (disconnect && !enabling && !resync) {
+      await disconnectProjectClickUpSync({
+        admin: auth.admin,
+        orgId: auth.caller.organization_id,
+        projectId,
+      });
+      const { data } = await auth.admin
+        .from("addon_clickup_project_sync")
+        .select("*")
+        .eq("organization_id", auth.caller.organization_id)
+        .eq("project_id", projectId)
+        .maybeSingle();
+      return NextResponse.json({
+        sync: data,
+        clickup_folder: null,
+        folder_unreachable: false,
+        workspace_unreachable: false,
+        connection_reason: null,
+      });
+    }
 
     if (enabling || resync) {
       await auth.admin.from("addon_clickup_project_sync").upsert({
@@ -210,30 +372,23 @@ export async function PUT(request: Request) {
         .eq("organization_id", auth.caller.organization_id)
         .eq("project_id", projectId)
         .maybeSingle();
-      const clickup_folder = await resolveLinkedFolder(
-        auth.admin,
-        auth.caller.organization_id,
+      const linked = await resolveLinkedFolder({
+        admin: auth.admin,
+        orgId: auth.caller.organization_id,
         projectId,
-      );
+      });
 
-      return NextResponse.json({ sync: data, summary, clickup_folder });
+      return NextResponse.json({
+        sync: data,
+        summary,
+        clickup_folder: linked.clickup_folder,
+        folder_unreachable: linked.folder_unreachable,
+        workspace_unreachable: linked.workspace_unreachable,
+        connection_reason: linked.connection_reason,
+      });
     }
 
-    // Disable
-    await auth.admin.from("addon_clickup_project_sync").upsert({
-      organization_id: auth.caller.organization_id,
-      project_id: projectId,
-      enabled: false,
-      reconciling: false,
-      updated_at: new Date().toISOString(),
-    });
-    const { data } = await auth.admin
-      .from("addon_clickup_project_sync")
-      .select("*")
-      .eq("organization_id", auth.caller.organization_id)
-      .eq("project_id", projectId)
-      .maybeSingle();
-    return NextResponse.json({ sync: data, clickup_folder: null });
+    return NextResponse.json({ error: "No action" }, { status: 400 });
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Failed" },

@@ -125,6 +125,44 @@ async function purgeProjectSubtreeLinks(
   }
 }
 
+/**
+ * Fully clear ClickUp sync for one project (works even when reconciling is stuck).
+ * Disables sync, clears the lock, and drops project + subtree id-map links so a
+ * later reconnect starts clean against a live ClickUp workspace.
+ */
+export async function disconnectProjectClickUpSync(args: {
+  admin: SupabaseClient;
+  orgId: string;
+  projectId: string;
+}): Promise<void> {
+  const { admin, orgId, projectId } = args;
+  const now = new Date().toISOString();
+  await admin.from("addon_clickup_project_sync").upsert({
+    organization_id: orgId,
+    project_id: projectId,
+    enabled: false,
+    reconciling: false,
+    last_error: null,
+    last_reconcile_summary: null,
+    updated_at: now,
+  });
+  await clearStaleLink(admin, orgId, "project", projectId);
+  await purgeProjectSubtreeLinks(admin, orgId, projectId);
+}
+
+/** Reconcile lock older than this is treated as abandoned (server timeout, etc.). */
+export const STALE_PROJECT_RECONCILE_MS = 15 * 60 * 1000;
+
+export function isStaleProjectReconciling(
+  updatedAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!updatedAt) return true;
+  const t = Date.parse(updatedAt);
+  if (!Number.isFinite(t)) return true;
+  return nowMs - t >= STALE_PROJECT_RECONCILE_MS;
+}
+
 async function clickUpFolderAlive(
   auth: ClickUpAuth,
   _spaceId: string,
@@ -881,7 +919,14 @@ export async function reconcileProject(args: {
   if (!(await isAddonAllowed(admin, orgId, "clickup"))) {
     throw new Error("ClickUp addon is not allowed for this account");
   }
-  const auth = await resolveOrgClickUpAuth(admin, orgId);
+  let auth: ClickUpAuth;
+  try {
+    auth = await resolveOrgClickUpAuth(admin, orgId);
+  } catch (e) {
+    throw new Error(
+      `ClickUp credentials unavailable (${e instanceof Error ? e.message : String(e)}). Disconnect this project from ClickUp, then reconnect after fixing the workspace connection.`,
+    );
+  }
   const spaceId = requireSpace(settings.space_id);
   const statusMap = requireStatusMap(normalizeStatusMap(settings.status_map));
 
@@ -903,6 +948,23 @@ export async function reconcileProject(args: {
     .maybeSingle();
   if (pErr || !project) throw new Error("Project not found");
   if (project.sandbox_mode) throw new Error("Sandbox projects are not synced");
+
+  // Fail fast when the ClickUp Space/account is gone — avoids a long storm of
+  // 404/429 task errors that leave the project looking "synced" but broken.
+  try {
+    await cu.getFolders(auth, spaceId);
+  } catch (e) {
+    if (
+      isUnauthorizedClickUpError(e) ||
+      isInvalidTokenClickUpError(e) ||
+      isNotFoundClickUpError(e)
+    ) {
+      throw new Error(
+        "ClickUp workspace is unreachable (account cancelled, token revoked, or Space deleted). Disconnect this project from ClickUp, then sync again to a live workspace.",
+      );
+    }
+    throw e;
+  }
 
   const { data: client } = await admin
     .from("clients")
