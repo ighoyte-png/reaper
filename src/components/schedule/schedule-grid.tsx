@@ -386,6 +386,11 @@ export function ScheduleGrid() {
     }
   }, [podFilter, state.pods]);
 
+  // Slice only applies to day bars; clear when leaving day zoom.
+  useEffect(() => {
+    if (zoom !== "day" && sliceMode) setSliceMode(false);
+  }, [zoom, sliceMode]);
+
   useLayoutEffect(() => {
     if (scheduleOffsetAppliedRef.current) return;
     if (!profile?.id) return;
@@ -4330,9 +4335,18 @@ export function ScheduleGrid() {
                         sliceMode
                           ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
                           : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
+                        zoom !== "day" && "cursor-not-allowed opacity-40",
                       )}
-                      onClick={() => setSliceMode((v) => !v)}
-                      title="Slice: click a day on a multi-day block to split it"
+                      onClick={() => {
+                        if (zoom !== "day") return;
+                        setSliceMode((v) => !v);
+                      }}
+                      disabled={zoom !== "day"}
+                      title={
+                        zoom === "day"
+                          ? "Slice: click a day on a multi-day block to split it"
+                          : "Slice is available in By day view"
+                      }
                       aria-label="Slice"
                       aria-pressed={sliceMode}
                     >
@@ -4729,7 +4743,8 @@ export function ScheduleGrid() {
                           className={cn(
                             "pointer-events-auto absolute z-10 flex items-center rounded-sm border border-[var(--leave-block)]/50 px-1 text-[10px] font-medium leading-none",
                             "text-[var(--leave-block-fg)]",
-                            canManage && "cursor-grab",
+                            canManage &&
+                              (zoom === "day" ? "cursor-grab" : "cursor-pointer"),
                             gridDragging && "pointer-events-none",
                             isSelected &&
                               "ring-2 ring-[var(--leave-block)] ring-offset-1 ring-offset-[var(--bg)]",
@@ -4753,12 +4768,10 @@ export function ScheduleGrid() {
                             if (e.button !== 0) return;
                             e.stopPropagation();
                             e.preventDefault();
-                            if (!canManage) {
-                              selectLeaveBlock(block);
-                              return;
-                            }
+                            selectLeaveBlock(block);
+                            // Week/month: view/select only — move/resize in day view.
+                            if (!canManage || zoom !== "day") return;
                             if (isCoarse || e.pointerType === "touch") {
-                              selectLeaveBlock(block);
                               return;
                             }
                             const rect = (
@@ -4817,7 +4830,7 @@ export function ScheduleGrid() {
                               </Tooltip>
                             ) : null}
                           </div>
-                          {canManage ? (
+                          {canManage && zoom === "day" ? (
                             <>
                               <span
                                 className="absolute left-0 top-0 z-20 h-full w-2 cursor-ew-resize"
@@ -4930,21 +4943,12 @@ export function ScheduleGrid() {
                         }}
                         onColumnPointerDown={(col, e) => {
                           if (e.button !== 0) return;
-                          if (!canManage) return;
-                          const leaveInBand =
-                            zoom === "day"
-                              ? isOnLeave(
-                                  person.id,
-                                  col.startKey,
-                                  state.leave_days,
-                                )
-                              : state.leave_days.find(
-                                  (l) =>
-                                    l.person_id === person.id &&
-                                    l.status === "approved" &&
-                                    l.date >= col.startKey &&
-                                    l.date <= col.endKey,
-                                );
+                          if (!canManage || zoom !== "day") return;
+                          const leaveInBand = isOnLeave(
+                            person.id,
+                            col.startKey,
+                            state.leave_days,
+                          );
                           if (leaveInBand) return;
                           if (isCoarse || e.pointerType === "touch") return;
                           e.preventDefault();
@@ -4965,21 +4969,12 @@ export function ScheduleGrid() {
                             ignoreNextScheduleClickRef.current = false;
                             return;
                           }
-                          if (!canManage) return;
-                          const leaveInBand =
-                            zoom === "day"
-                              ? isOnLeave(
-                                  person.id,
-                                  col.startKey,
-                                  state.leave_days,
-                                )
-                              : state.leave_days.find(
-                                  (l) =>
-                                    l.person_id === person.id &&
-                                    l.status === "approved" &&
-                                    l.date >= col.startKey &&
-                                    l.date <= col.endKey,
-                                );
+                          if (!canManage || zoom !== "day") return;
+                          const leaveInBand = isOnLeave(
+                            person.id,
+                            col.startKey,
+                            state.leave_days,
+                          );
                           if (leaveInBand) return;
                           if (
                             !(
@@ -5385,20 +5380,14 @@ export function ScheduleGrid() {
                             }}
                             onColumnPointerDown={(col, e) => {
                               if (e.button !== 0) return;
-                              const leaveBlocked =
-                                zoom === "day"
-                                  ? !!isOnFullDayLeave(
-                                      person.id,
-                                      col.startKey,
-                                      state.leave_days,
-                                    )
-                                  : availableHoursInRange(
-                                      person,
-                                      col.startKey,
-                                      col.endKey,
-                                      state.leave_days,
-                                    ) <= 0;
-                              if (!canManage || leaveBlocked) return;
+                              // Week/month columns are informational — paint only in day view.
+                              if (!canManage || zoom !== "day") return;
+                              const leaveBlocked = !!isOnFullDayLeave(
+                                person.id,
+                                col.startKey,
+                                state.leave_days,
+                              );
+                              if (leaveBlocked) return;
                               const occupied = occupiedDaysForRow(
                                 person.id,
                                 project.id,
@@ -5434,20 +5423,13 @@ export function ScheduleGrid() {
                                 ignoreNextScheduleClickRef.current = false;
                                 return;
                               }
-                              const leaveBlocked =
-                                zoom === "day"
-                                  ? !!isOnFullDayLeave(
-                                      person.id,
-                                      col.startKey,
-                                      state.leave_days,
-                                    )
-                                  : availableHoursInRange(
-                                      person,
-                                      col.startKey,
-                                      col.endKey,
-                                      state.leave_days,
-                                    ) <= 0;
-                              if (!canManage || leaveBlocked) return;
+                              if (!canManage || zoom !== "day") return;
+                              const leaveBlocked = !!isOnFullDayLeave(
+                                person.id,
+                                col.startKey,
+                                state.leave_days,
+                              );
+                              if (leaveBlocked) return;
                               if (
                                 !(
                                   isCoarse ||
@@ -5847,10 +5829,10 @@ export function ScheduleGrid() {
                                       data-schedule-block
                                       className={cn(
                                         "absolute z-10 flex items-center overflow-hidden rounded px-1 text-[10px] font-medium leading-none text-white",
-                                        canManage &&
-                                          (sliceMode
-                                            ? "cursor-crosshair"
-                                            : "cursor-pointer"),
+                                        // Week/month bars are informational rollups — edit only in day view.
+                                        overlapping.length === 1
+                                          ? "cursor-pointer"
+                                          : "cursor-default",
                                         gridDragging && "pointer-events-none",
                                         isSelected &&
                                           "ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg)]",
@@ -5866,52 +5848,18 @@ export function ScheduleGrid() {
                                         if (e.button !== 0) return;
                                         e.stopPropagation();
                                         e.preventDefault();
+                                        // Multi-block rollups: hover/tooltips only — no drawer or drag.
+                                        if (overlapping.length > 1) {
+                                          push(
+                                            "Switch to By day to edit grouped blocks",
+                                          );
+                                          return;
+                                        }
                                         selectAssignment(primary.assignmentId, {
                                           start: primary.start_date,
                                           end: primary.end_date,
                                         });
-                                        if (!canManage) return;
-                                        // Drag/resize in week/month still edits the primary assignment.
-                                        if (
-                                          isCoarse ||
-                                          e.pointerType === "touch"
-                                        ) {
-                                          return;
-                                        }
-                                        const base = state.assignments.find(
-                                          (a) => a.id === primary.assignmentId,
-                                        );
-                                        if (!base) return;
-                                        if (isAssignmentScheduleLocked(base.id)) {
-                                          setGanttMoveLockedNotice(true);
-                                          return;
-                                        }
-                                        const weeklyInstance =
-                                          (base.recurrence ?? "none") ===
-                                          "weekly";
-                                        dragSnapshot.current = {
-                                          id: base.id,
-                                          mode: "move",
-                                          before: { ...base },
-                                          dirty: false,
-                                          grabDateKey: primary.start_date,
-                                          occurrenceStart: primary.start_date,
-                                          occurrenceEnd: primary.end_date,
-                                          weeklyInstance,
-                                          previewStart: primary.start_date,
-                                          previewEnd: primary.end_date,
-                                          leaveTrimmed: false,
-                                        };
-                                        if (weeklyInstance) {
-                                          setDragPreview({
-                                            assignmentId: base.id,
-                                            originStart: primary.start_date,
-                                            originEnd: primary.end_date,
-                                            previewStart: primary.start_date,
-                                            previewEnd: primary.end_date,
-                                          });
-                                        }
-                                        setGridDragging(true);
+                                        // Never arm drag/move outside day zoom (click must not snap dates).
                                       }}
                                       title={`${project.name} · ${hoursLabel}${overlapping.length > 1 ? ` · ${overlapping.length} Blocks` : ""}${hasWeekly ? " · Weekly" : ""}${tentative ? (projectOnHold ? ` · ${projectStatusLabel("on_hold")}` : " · Tentative") : ""}`}
                                     >
