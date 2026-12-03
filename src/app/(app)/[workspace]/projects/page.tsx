@@ -54,6 +54,7 @@ import { ProjectStatusTag } from "@/components/projects/project-status-tag";
 import { ClickUpSyncedBadge } from "@/addons/clickup/ui/clickup-synced-badge";
 import { useClickUpSyncedProjectIds } from "@/addons/clickup/use-synced-project-ids";
 import {
+  projectStatusClass,
   sortClientsByName,
   sortProjectsByClientThenName,
 } from "@/lib/domain/sorting";
@@ -115,6 +116,33 @@ const BASE_VALID_STATUS = new Set<string>([
   // still only shown when the integration is enabled.
   "clickup",
 ]);
+
+/** ClickUp brand purple from their logo mark. */
+const CLICKUP_FILTER_TONE =
+  "bg-[#8930FD]/15 text-[#8930FD]";
+
+function statusFilterTone(id: StatusFilter): string | null {
+  if (id === "all") return null;
+  if (id === "clickup") return CLICKUP_FILTER_TONE;
+  return projectStatusClass(id);
+}
+
+function statusTabClassName(id: StatusFilter, selected: boolean): string {
+  const tone = statusFilterTone(id);
+  if (!tone) {
+    return selected
+      ? "border-[var(--text)] bg-[var(--bg-elevated)] font-medium text-[var(--text)]"
+      : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)]";
+  }
+  if (selected) {
+    return cn("border-transparent font-medium", tone);
+  }
+  // Idle: keep the status text color, drop the wash until selected.
+  return cn(
+    "border-[var(--border)] bg-transparent hover:bg-[var(--row-hover)]",
+    tone.split(/\s+/).filter((c) => c.startsWith("text-")),
+  );
+}
 
 export default function ProjectsPage() {
   return (
@@ -624,6 +652,7 @@ function ProjectsPageContent() {
             <div className="mb-4 flex flex-wrap items-center gap-1">
               {statusTabs.map((tab) => {
                 const count = statusTabCounts[tab.id] ?? 0;
+                const selected = statusFilter === tab.id;
                 return (
                   <button
                     key={tab.id}
@@ -631,9 +660,7 @@ function ProjectsPageContent() {
                     onClick={() => setFilter("status", tab.id)}
                     className={cn(
                       "inline-flex h-8 cursor-pointer items-center rounded-md border px-3 text-xs transition-colors",
-                      statusFilter === tab.id
-                        ? "border-[var(--text)] bg-[var(--bg-elevated)] font-medium text-[var(--text)]"
-                        : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)]",
+                      statusTabClassName(tab.id, selected),
                     )}
                   >
                     {tab.label}
