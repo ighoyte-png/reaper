@@ -109,7 +109,12 @@ const PROJECT_FILTER_DEFAULTS: {
   pm: "all",
 };
 
-const BASE_VALID_STATUS = new Set<string>(STATUS_TABS.map((t) => t.id));
+const BASE_VALID_STATUS = new Set<string>([
+  ...STATUS_TABS.map((t) => t.id),
+  // Keep URL status=clickup valid while the addon probe loads; the tab is
+  // still only shown when the integration is enabled.
+  "clickup",
+]);
 
 export default function ProjectsPage() {
   return (
@@ -141,12 +146,8 @@ function ProjectsPageContent() {
     addonEnabled: clickupAddonEnabled,
     syncedIds: clickupSyncedIds,
     syncedHrefs: clickupSyncedHrefs,
+    ready: clickupReady,
   } = useClickUpSyncedProjectIds();
-  const validStatus = useMemo(() => {
-    const next = new Set(BASE_VALID_STATUS);
-    if (clickupAddonEnabled) next.add("clickup");
-    return next;
-  }, [clickupAddonEnabled]);
   const statusTabs = useMemo(() => {
     if (!clickupAddonEnabled) return STATUS_TABS;
     return [...STATUS_TABS, { id: "clickup" as const, label: "ClickUp" }];
@@ -220,7 +221,7 @@ function ProjectsPageContent() {
   const query = filters.q;
   const clientFilter = filters.client as ClientFilter;
   const statusFilter = (
-    validStatus.has(filters.status) ? filters.status : "active"
+    BASE_VALID_STATUS.has(filters.status) ? filters.status : "active"
   ) as StatusFilter;
 
   const scopePersonId = effectivePersonId ?? myPerson?.id ?? null;
@@ -275,11 +276,25 @@ function ProjectsPageContent() {
     ) {
       patch.client = "all";
     }
-    if (!validStatus.has(filters.status)) {
+    if (!BASE_VALID_STATUS.has(filters.status)) {
+      patch.status = "active";
+    } else if (
+      filters.status === "clickup" &&
+      clickupReady &&
+      !clickupAddonEnabled
+    ) {
+      // Addon confirmed off — clear a stale ClickUp filter from the URL.
       patch.status = "active";
     }
     if (Object.keys(patch).length) setFilters(patch);
-  }, [clientFilter, filters.status, state.clients, setFilters, validStatus]);
+  }, [
+    clientFilter,
+    filters.status,
+    state.clients,
+    setFilters,
+    clickupReady,
+    clickupAddonEnabled,
+  ]);
 
   const projects = sortProjectsByClientThenName(
     statusScopedProjects,
