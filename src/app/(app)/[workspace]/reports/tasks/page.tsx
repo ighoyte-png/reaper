@@ -17,7 +17,6 @@ import {
 import { PageContainer } from "@/components/nav/page-container";
 import { PageHeader } from "@/components/nav/page-header";
 import { ReportBreadcrumb } from "@/components/nav/breadcrumbs";
-import { FavoritesSidebar } from "@/components/nav/favorites-sidebar";
 import {
   ProjectManagerFilterBar,
   useProjectManagerFilter,
@@ -1022,7 +1021,6 @@ function TasksReportContent() {
       />
       <div className="flex flex-col md:flex-row md:gap-5">
         <aside className="sticky top-3 mt-3 hidden max-h-[calc(100dvh-5.5rem)] w-64 shrink-0 flex-col self-start overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] sm:top-5 sm:mt-5 md:flex">
-          <FavoritesSidebar projectIds={allowedProjectIds} />
           <div className="shrink-0 border-b border-[var(--border)] px-3 py-2">
             <p className="text-xs font-medium text-[var(--text-muted)]">
               Clients
