@@ -1,6 +1,6 @@
 {
   "name": "reaper",
-  "version": "0.4.481",
+  "version": "0.4.482",
   "private": true,
   "scripts": {
     "dev": "next dev",

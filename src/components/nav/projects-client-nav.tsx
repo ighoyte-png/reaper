@@ -17,6 +17,7 @@ import {
   resolveProjectBySlugs,
   useAppHref,
 } from "@/lib/hooks/use-app-href";
+import { useClickUpSyncedProjectIds } from "@/addons/clickup/use-synced-project-ids";
 import { useUrlFilters } from "@/lib/hooks/use-url-filters";
 import { stripWorkspacePrefix } from "@/lib/paths";
 import { scrollIntoNearest } from "@/lib/scroll-into-nearest";
@@ -25,7 +26,7 @@ import { useViewAs } from "@/lib/view-as";
 import type { Client, Project, ProjectStatus } from "@/lib/types";
 
 type ClientFilter = "all" | "none" | string;
-type StatusFilter = ProjectStatus | "all";
+type StatusFilter = ProjectStatus | "all" | "clickup";
 
 const PROJECT_FILTER_DEFAULTS: {
   q: string;
@@ -45,6 +46,7 @@ const VALID_STATUS = new Set<string>([
   "completed",
   "archived",
   "all",
+  "clickup",
 ]);
 
 const PROJECT_DETAIL_PATH =
@@ -123,6 +125,7 @@ function ProjectsClientNavInner({
     isPublicShare,
     myPerson,
   } = useData();
+  const { syncedIds: clickupSyncedIds } = useClickUpSyncedProjectIds();
   const { effectivePersonId, showingAsManager } = useViewAs();
   const appHref = useAppHref();
   const router = useRouter();
@@ -205,8 +208,11 @@ function ProjectsClientNavInner({
 
   const statusScopedProjects = useMemo(() => {
     if (statusFilter === "all") return visibleProjects;
+    if (statusFilter === "clickup") {
+      return visibleProjects.filter((p) => clickupSyncedIds.has(p.id));
+    }
     return visibleProjects.filter((p) => p.status === statusFilter);
-  }, [visibleProjects, statusFilter]);
+  }, [visibleProjects, statusFilter, clickupSyncedIds]);
 
   useEffect(() => {
     if (!onProjectsList) return;
