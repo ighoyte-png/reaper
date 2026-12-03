@@ -386,11 +386,6 @@ export function ScheduleGrid() {
     }
   }, [podFilter, state.pods]);
 
-  // Slice only applies to day bars; clear when leaving day zoom.
-  useEffect(() => {
-    if (zoom !== "day" && sliceMode) setSliceMode(false);
-  }, [zoom, sliceMode]);
-
   useLayoutEffect(() => {
     if (scheduleOffsetAppliedRef.current) return;
     if (!profile?.id) return;
@@ -537,6 +532,10 @@ export function ScheduleGrid() {
     dirty: boolean;
   } | null>(null);
   const [sliceMode, setSliceMode] = useState(false);
+  // Slice only applies to day bars; clear when leaving day zoom.
+  useEffect(() => {
+    if (zoom !== "day" && sliceMode) setSliceMode(false);
+  }, [zoom, sliceMode]);
   /** Phone-only: filters/slice toolbar starts collapsed to free viewport. */
   const [phoneFiltersExpanded, setPhoneFiltersExpanded] = useState(false);
   const [extraProjectsByPerson, setExtraProjectsByPerson] = useState<
