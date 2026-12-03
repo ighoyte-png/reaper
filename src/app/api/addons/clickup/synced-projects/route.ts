@@ -14,8 +14,7 @@ export async function GET(request: Request) {
     const orgId = auth.caller.organization_id;
 
     const settings = await loadSettings(auth.admin, orgId);
-    const enabled = Boolean(settings?.enabled);
-    if (!enabled) {
+    if (!settings?.enabled) {
       return NextResponse.json({
         enabled: false,
         projectIds: [] as string[],
