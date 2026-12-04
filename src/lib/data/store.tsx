@@ -56,6 +56,7 @@ import {
   newlyMentionedPersonIds,
 } from "@/lib/mentions";
 import { notesPlainText } from "@/lib/notes-html";
+import { isValidReactionEmoji } from "@/lib/domain/comment-reactions";
 import {
   dispatchAssignmentNoteMention,
   dispatchBulletinUnread,
@@ -6540,7 +6541,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const profileId = profile?.id;
         if (!profileId) return;
         const trimmed = emoji.trim();
-        if (!trimmed) return;
+        if (!isValidReactionEmoji(trimmed)) return;
         const comment = state.task_comments.find((c) => c.id === commentId);
         if (!comment) return;
         let nextActive = false;

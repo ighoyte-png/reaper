@@ -60,6 +60,7 @@ import {
 import { useToast } from "@/components/toast/toast-provider";
 import { ConfirmDialog, inputClass, DateInput } from "@/components/ui/form";
 import { Button } from "@/components/ui/button";
+import { EmojiReactionPicker } from "@/components/ui/emoji-reaction-picker";
 import { ExpandPanel } from "@/components/ui/expand-panel";
 import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6365,8 +6366,6 @@ function CommentItem({
   );
 }
 
-const COMMENT_REACTION_EMOJIS = ["👍", "❤️", "🎉", "👀", "🔥"] as const;
-
 function CommentReactions({
   comment,
   ctx,
@@ -6452,21 +6451,13 @@ function CommentReactions({
                 aria-label="Close reaction picker"
                 onClick={() => setPickerOpen(false)}
               />
-              <div className="absolute bottom-full left-0 z-30 mb-1 flex gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg)] p-1 shadow-md">
-                {COMMENT_REACTION_EMOJIS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded text-base hover:bg-[var(--row-hover)]"
-                    aria-label={`React with ${emoji}`}
-                    onClick={() => {
-                      ctx.toggleReaction(comment.id, emoji);
-                      setPickerOpen(false);
-                    }}
-                  >
-                    {emoji}
-                  </button>
-                ))}
+              <div className="absolute bottom-full left-0 z-30 mb-1">
+                <EmojiReactionPicker
+                  onSelect={(emoji) => {
+                    ctx.toggleReaction(comment.id, emoji);
+                    setPickerOpen(false);
+                  }}
+                />
               </div>
             </>
           ) : null}

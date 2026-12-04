@@ -1,6 +1,6 @@
 {
   "name": "reaper",
-  "version": "0.4.488",
+  "version": "0.4.489",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -30,6 +30,7 @@
     "@vercel/analytics": "^2.0.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
+    "frimousse": "^0.4.0",
     "lucide-react": "^1.24.0",
     "next": "^16.2.12",
     "react": "19.2.4",
