@@ -6552,13 +6552,9 @@ export function ScheduleGrid() {
               <Field label="Series end date">
                 {(() => {
                   const project = projectsById.get(editForm.project_id);
-                  const projectStart = project?.start_date?.trim() || undefined;
                   const projectEnd = project?.end_date?.trim() || undefined;
-                  const minDate =
-                    [editForm.start_date, projectStart]
-                      .filter(Boolean)
-                      .sort()
-                      .at(-1) ?? undefined;
+                  // Any day from today through the project timeline end.
+                  const minDate = todayKey;
                   return (
                     <DatePickerField
                       value={editForm.recurrence_end_date ?? ""}
@@ -6579,10 +6575,9 @@ export function ScheduleGrid() {
                       pickerFooter={
                         projectEnd ? (
                           <>
-                            Dates after the project end (
-                            {format(parseISO(projectEnd), "MMM d, yyyy")})
-                            aren’t available. Extend the project timeline to
-                            schedule further.
+                            Choose any date from today through the project end (
+                            {format(parseISO(projectEnd), "MMM d, yyyy")}).
+                            Extend the project timeline to schedule further.
                           </>
                         ) : null
                       }

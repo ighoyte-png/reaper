@@ -57,10 +57,12 @@ export function DatePickerField({
     startOfMonth(selected ?? new Date()),
   );
 
+  // Depend on the date string (not a fresh Date object) so parent re-renders
+  // do not snap the visible month back while the user is navigating.
   useEffect(() => {
     if (!open) return;
-    setViewMonth(startOfMonth(selected ?? new Date()));
-  }, [open, selected]);
+    setViewMonth(startOfMonth(value ? parseISO(value) : new Date()));
+  }, [open, value]);
 
   useEffect(() => {
     if (!open) return;
