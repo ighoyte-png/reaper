@@ -61,6 +61,8 @@ import { useToast } from "@/components/toast/toast-provider";
 import { ConfirmDialog, inputClass, DateInput } from "@/components/ui/form";
 import { Button } from "@/components/ui/button";
 import { EmojiReactionPicker } from "@/components/ui/emoji-reaction-picker";
+import { parseCustomReactionEmoji } from "@/lib/domain/comment-reactions";
+import { organizationEmojiSrc } from "@/lib/domain/organization-emojis";
 import { ExpandPanel } from "@/components/ui/expand-panel";
 import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6366,6 +6368,36 @@ function CommentItem({
   );
 }
 
+function ReactionEmojiGlyph({
+  emoji,
+  customByName,
+}: {
+  emoji: string;
+  customByName: Map<string, { name: string; src: string }>;
+}) {
+  const customName = parseCustomReactionEmoji(emoji);
+  if (customName) {
+    const custom = customByName.get(customName);
+    if (custom) {
+      return (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={custom.src}
+          alt={`:${custom.name}:`}
+          title={`:${custom.name}:`}
+          className="h-4 w-4 object-contain"
+        />
+      );
+    }
+    return (
+      <span className="max-w-[4.5rem] truncate font-mono text-[10px] leading-none">
+        :{customName}:
+      </span>
+    );
+  }
+  return <span className="text-sm leading-none">{emoji}</span>;
+}
+
 function CommentReactions({
   comment,
   ctx,
@@ -6373,9 +6405,22 @@ function CommentReactions({
   comment: TaskComment;
   ctx: BoardCtx;
 }) {
+  const { state } = useData();
   const [pickerOpen, setPickerOpen] = useState(false);
   const canReact = Boolean(ctx.profileId) && !ctx.readOnly;
   const reactions = comment.reactions ?? [];
+  const customEmojis = state.organization_emojis ?? [];
+
+  const customByName = useMemo(() => {
+    const map = new Map<string, { name: string; src: string }>();
+    for (const emoji of customEmojis) {
+      map.set(emoji.name, {
+        name: emoji.name,
+        src: organizationEmojiSrc(emoji),
+      });
+    }
+    return map;
+  }, [customEmojis]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, { emoji: string; profileIds: string[] }>();
@@ -6426,7 +6471,7 @@ function CommentReactions({
               ctx.toggleReaction(comment.id, emoji);
             }}
           >
-            <span className="text-sm leading-none">{emoji}</span>
+            <ReactionEmojiGlyph emoji={emoji} customByName={customByName} />
             <span>{profileIds.length}</span>
           </button>
         );
@@ -6453,6 +6498,7 @@ function CommentReactions({
               />
               <div className="absolute bottom-full left-0 z-30 mb-1">
                 <EmojiReactionPicker
+                  customEmojis={customEmojis}
                   onSelect={(emoji) => {
                     ctx.toggleReaction(comment.id, emoji);
                     setPickerOpen(false);
