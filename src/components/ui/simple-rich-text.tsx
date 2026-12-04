@@ -594,13 +594,12 @@ export const SimpleRichTextEditor = forwardRef<
       );
     }
 
-    if (customEmojis.length > 0) {
-      base.push(
-        CustomEmojiSuggestion.configure({
-          emojis: customEmojis,
-        }),
-      );
-    }
+    // Always enable `:` suggestions (system shortcodes + workspace custom).
+    base.push(
+      CustomEmojiSuggestion.configure({
+        emojis: customEmojis,
+      }),
+    );
 
     if (mentionPeople && mentionPeople.length > 0) {
       base.push(

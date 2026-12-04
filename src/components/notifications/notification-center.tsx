@@ -20,6 +20,10 @@ import {
   noticeCardActionClassName,
   type NoticeCardTone,
 } from "@/components/notifications/notice-card";
+import {
+  ReactionNoticeIcon,
+  ReactionNoticeSubtitle,
+} from "@/components/notifications/reaction-notice-emoji";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data/store";
 import {
@@ -327,15 +331,35 @@ function NotificationCenterCard({
   onActivate: () => void;
   onDismiss: () => void;
 }) {
+  const { state } = useData();
+  const customEmojis = state.organization_emojis ?? [];
+  const isReaction = card.kind === "reaction";
+  const reactionIcon = isReaction ? (
+    <ReactionNoticeIcon
+      subtitle={card.subtitle}
+      customEmojis={customEmojis}
+    />
+  ) : null;
+
   return (
     <NoticeCard
       tone={kindAsTone(card.kind)}
       read={card.read}
       icon={kindIcon(card.kind)}
+      iconContent={reactionIcon}
       clientColor={card.clientColor}
       clientName={card.clientName}
       title={card.title}
-      subtitle={card.subtitle}
+      subtitle={
+        isReaction ? (
+          <ReactionNoticeSubtitle
+            text={card.subtitle}
+            customEmojis={customEmojis}
+          />
+        ) : (
+          card.subtitle
+        )
+      }
       timestamp={card.enqueuedAt}
       onActivate={onActivate}
       actions={

@@ -117,6 +117,7 @@ export function NoticeCard({
   tone,
   read,
   icon: Icon,
+  iconContent,
   clientColor,
   clientName,
   title,
@@ -132,10 +133,12 @@ export function NoticeCard({
   tone: NoticeCardTone;
   read: boolean;
   icon: LucideIcon;
+  /** Replaces the Lucide icon (e.g. reaction emoji glyph). */
+  iconContent?: ReactNode;
   clientColor?: string | null;
   clientName?: string | null;
   title: string;
-  subtitle?: string | null;
+  subtitle?: ReactNode;
   /** Rich body / extra content under the title. */
   children?: ReactNode;
   /** Optional marker in the meta row (e.g. pin). */
@@ -187,11 +190,11 @@ export function NoticeCard({
       <span
         className={cn(
           "relative z-[1] mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--bg)]/70",
-          noticeIconClass(tone, read),
+          !iconContent && noticeIconClass(tone, read),
         )}
         aria-hidden
       >
-        <Icon size={16} strokeWidth={1.75} />
+        {iconContent ?? <Icon size={16} strokeWidth={1.75} />}
       </span>
       <div className="relative z-[1] min-w-0 flex-1 pointer-events-none">
         <div className="flex items-start gap-2">
@@ -212,9 +215,9 @@ export function NoticeCard({
           ) : null}
         </div>
         {subtitle ? (
-          <p className="mt-0.5 text-[12px] leading-snug text-[var(--text-muted)]">
+          <div className="mt-0.5 text-[12px] leading-snug text-[var(--text-muted)]">
             {subtitle}
-          </p>
+          </div>
         ) : null}
         {children ? (
           <div className="mt-0.5 text-[12px] leading-snug text-[var(--text-muted)] [&_a]:pointer-events-auto">
