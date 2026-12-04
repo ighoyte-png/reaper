@@ -536,6 +536,7 @@ export function ScheduleGrid() {
   useEffect(() => {
     if (zoom !== "day" && sliceMode) setSliceMode(false);
   }, [zoom, sliceMode]);
+
   /** Phone-only: filters/slice toolbar starts collapsed to free viewport. */
   const [phoneFiltersExpanded, setPhoneFiltersExpanded] = useState(false);
   const [extraProjectsByPerson, setExtraProjectsByPerson] = useState<
@@ -572,7 +573,20 @@ export function ScheduleGrid() {
   const pendingScrollDateRef = useRef<string | null>(null);
   const weekSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const ignoreNextScheduleClickRef = useRef(false);
+  /** Assignment drag: hide drawer after hold so more weeks stay visible. */
+  const dragHidDrawerRef = useRef(false);
+  const dragDrawerHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const dragPointerStartXRef = useRef(0);
+  const lastDragPointerXRef = useRef(0);
+  const lastDragPointerYRef = useRef(0);
+  const edgeScrollRafRef = useRef<number | null>(null);
   const todayKey = toDateKey(new Date());
+
+  const DRAG_DRAWER_HIDE_MS = 220;
+  const EDGE_SCROLL_ZONE_PX = 56;
+  const EDGE_SCROLL_SPEED_PX = 18;
 
   useLayoutEffect(() => {
     if (!isPhone) return;
@@ -2708,6 +2722,123 @@ export function ScheduleGrid() {
     }
   }
 
+  function clearDragDrawerHideTimer() {
+    if (dragDrawerHideTimerRef.current != null) {
+      clearTimeout(dragDrawerHideTimerRef.current);
+      dragDrawerHideTimerRef.current = null;
+    }
+  }
+
+  function stopEdgeAutoScroll() {
+    if (edgeScrollRafRef.current != null) {
+      cancelAnimationFrame(edgeScrollRafRef.current);
+      edgeScrollRafRef.current = null;
+    }
+  }
+
+  /** Collapse drawer without clearing selection (drag needs the selection). */
+  function hideDrawerForAssignmentDrag() {
+    if (dragHidDrawerRef.current) return;
+    dragHidDrawerRef.current = true;
+    clearDragDrawerHideTimer();
+    if (isNarrow) closeMobilePanel();
+    else setSidebarMinimized(true);
+  }
+
+  function scheduleHideDrawerForAssignmentDrag() {
+    clearDragDrawerHideTimer();
+    dragDrawerHideTimerRef.current = setTimeout(() => {
+      dragDrawerHideTimerRef.current = null;
+      hideDrawerForAssignmentDrag();
+    }, DRAG_DRAWER_HIDE_MS);
+  }
+
+  function restoreDrawerAfterAssignmentDrag() {
+    clearDragDrawerHideTimer();
+    stopEdgeAutoScroll();
+    if (!dragHidDrawerRef.current) return;
+    dragHidDrawerRef.current = false;
+    if (isNarrow) openMobilePanel();
+    else setSidebarMinimized(false);
+  }
+
+  /** Arm move/resize drag: keep selection, delay-hide drawer, enable edge scroll. */
+  function armAssignmentGridDrag(clientX: number, clientY: number) {
+    dragPointerStartXRef.current = clientX;
+    lastDragPointerXRef.current = clientX;
+    lastDragPointerYRef.current = clientY;
+    scheduleHideDrawerForAssignmentDrag();
+    setGridDragging(true);
+  }
+
+  // While assignment-dragging: track pointer, hide drawer on move, edge-scroll
+  // within the already-rendered week canvas (no re-anchor / extra weeks).
+  useEffect(() => {
+    if (!gridDragging) {
+      stopEdgeAutoScroll();
+      return;
+    }
+    if (!dragSnapshot.current) return;
+
+    function onPointerMove(e: PointerEvent) {
+      lastDragPointerXRef.current = e.clientX;
+      lastDragPointerYRef.current = e.clientY;
+      if (
+        !dragHidDrawerRef.current &&
+        Math.abs(e.clientX - dragPointerStartXRef.current) > 6
+      ) {
+        hideDrawerForAssignmentDrag();
+      }
+    }
+    window.addEventListener("pointermove", onPointerMove);
+
+    const tick = () => {
+      const el = scrollRef.current;
+      const snap = dragSnapshot.current;
+      if (el && snap) {
+        if (snap.dirty) hideDrawerForAssignmentDrag();
+        const rect = el.getBoundingClientRect();
+        const x = lastDragPointerXRef.current;
+        const y = lastDragPointerYRef.current;
+        const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+        let dx = 0;
+        if (x >= rect.right - EDGE_SCROLL_ZONE_PX) dx = EDGE_SCROLL_SPEED_PX;
+        else if (x <= rect.left + EDGE_SCROLL_ZONE_PX) {
+          dx = -EDGE_SCROLL_SPEED_PX;
+        }
+        if (dx !== 0 && maxScroll > 0) {
+          const next = Math.max(0, Math.min(maxScroll, el.scrollLeft + dx));
+          if (next !== el.scrollLeft) {
+            el.scrollLeft = next;
+            hideDrawerForAssignmentDrag();
+            // Content moved under a stationary pointer — re-hit-test so move
+            // placement updates without requiring another mouse move.
+            const under = document.elementFromPoint(x, y);
+            if (under) {
+              under.dispatchEvent(
+                new PointerEvent("pointermove", {
+                  bubbles: true,
+                  cancelable: true,
+                  clientX: x,
+                  clientY: y,
+                  pointerId: 1,
+                  pointerType: "mouse",
+                }),
+              );
+            }
+          }
+        }
+      }
+      edgeScrollRafRef.current = requestAnimationFrame(tick);
+    };
+    edgeScrollRafRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      stopEdgeAutoScroll();
+    };
+  }, [gridDragging]);
+
   // One-shot deep-link: /schedule?assignment=&tab=details&date=
   useEffect(() => {
     const assignmentId = filters.assignment?.trim();
@@ -3789,6 +3920,7 @@ export function ScheduleGrid() {
             push("Trimmed around time off to avoid overlap", "warning");
           }
           setGridDragging(false);
+          restoreDrawerAfterAssignmentDrag();
           return;
         }
         const after = assignmentById(snap.id);
@@ -3847,8 +3979,14 @@ export function ScheduleGrid() {
         setDragPreview(null);
       }
       dragSnapshot.current = null;
+      setGridDragging(false);
+      restoreDrawerAfterAssignmentDrag();
+      return;
     }
     setGridDragging(false);
+    // Leave-only drag (or no drag): clear any pending assignment-drag hide timer.
+    clearDragDrawerHideTimer();
+    stopEdgeAutoScroll();
   }
 
   // projectsByPersonId replaces per-render projectsForPerson scans.
@@ -5576,7 +5714,7 @@ export function ScheduleGrid() {
                                             previewEnd: occ.end_date,
                                           });
                                         }
-                                        setGridDragging(true);
+                                        armAssignmentGridDrag(e.clientX, e.clientY);
                                       }}
                                       title={`${project.name} · ${hoursLabel}${occ.recurrence === "weekly" ? " · Weekly" : ""}${showsTentativeHatch(occ.status, project.status) ? (project.status === "on_hold" ? ` · ${projectStatusLabel("on_hold")}` : " · Tentative") : ""}`}
                                     >
@@ -5687,7 +5825,7 @@ export function ScheduleGrid() {
                                                   previewEnd: occ.end_date,
                                                 });
                                               }
-                                              setGridDragging(true);
+                                              armAssignmentGridDrag(e.clientX, e.clientY);
                                             }}
                                           />
                                           <span
@@ -5745,7 +5883,7 @@ export function ScheduleGrid() {
                                                   previewEnd: occ.end_date,
                                                 });
                                               }
-                                              setGridDragging(true);
+                                              armAssignmentGridDrag(e.clientX, e.clientY);
                                             }}
                                           />
                                         </>
