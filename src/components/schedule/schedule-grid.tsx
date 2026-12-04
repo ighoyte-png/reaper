@@ -2801,9 +2801,12 @@ export function ScheduleGrid() {
         const x = lastDragPointerXRef.current;
         const y = lastDragPointerYRef.current;
         const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+        // Left trigger is the sticky person/project label boundary (not the
+        // window / scroll-container outer edge), matching Gantt edge-scroll.
+        const labelEdge = rect.left + LABEL_PX;
         let dx = 0;
         if (x >= rect.right - EDGE_SCROLL_ZONE_PX) dx = EDGE_SCROLL_SPEED_PX;
-        else if (x <= rect.left + EDGE_SCROLL_ZONE_PX) {
+        else if (x < labelEdge + EDGE_SCROLL_ZONE_PX) {
           dx = -EDGE_SCROLL_SPEED_PX;
         }
         if (dx !== 0 && maxScroll > 0) {
@@ -2837,7 +2840,7 @@ export function ScheduleGrid() {
       window.removeEventListener("pointermove", onPointerMove);
       stopEdgeAutoScroll();
     };
-  }, [gridDragging]);
+  }, [gridDragging, LABEL_PX]);
 
   // One-shot deep-link: /schedule?assignment=&tab=details&date=
   useEffect(() => {
