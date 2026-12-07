@@ -11,8 +11,14 @@ alter table public.people
   check (
     cardinality(work_weekdays) >= 1
     and work_weekdays <@ array[1, 2, 3, 4, 5]::smallint[]
+    -- Uniqueness without a subquery (CHECK forbids them): count of
+    -- distinct 1–5 members must equal array length.
     and cardinality(work_weekdays) = (
-      select count(distinct x) from unnest(work_weekdays) as x
+      (work_weekdays @> array[1]::smallint[])::int
+      + (work_weekdays @> array[2]::smallint[])::int
+      + (work_weekdays @> array[3]::smallint[])::int
+      + (work_weekdays @> array[4]::smallint[])::int
+      + (work_weekdays @> array[5]::smallint[])::int
     )
   );
 
