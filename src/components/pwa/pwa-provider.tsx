@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { useData } from "@/lib/data/store";
 import { OS_NOTIFICATION_CLICK_EVENT } from "@/lib/desktop-notifications";
 import { createClient } from "@/lib/supabase/client";
@@ -164,6 +164,11 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   const [canInstall, setCanInstall] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [handoffHint, setHandoffHint] = useState(false);
+  /** How the SW resolved a deep-link handoff into the installed PWA. */
+  const [handoffVia, setHandoffVia] = useState<
+    "focused" | "navigated" | "cold" | null
+  >(null);
+  const [handoffHref, setHandoffHref] = useState("/");
 
   const markOsNotificationRead = useCallback(
     (notificationId: string | null | undefined) => {
@@ -234,7 +239,17 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
 
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === "REAPER_PWA_HANDOFF_RESULT") {
-        setHandoffHint(true);
+        const via = event.data?.via;
+        if (via === "focused") {
+          // PWA already had focus — nothing else to do.
+          setHandoffHint(false);
+          setHandoffVia(null);
+          return;
+        }
+        if (via === "navigated" || via === "cold") {
+          setHandoffVia(via);
+          setHandoffHint(true);
+        }
         return;
       }
       if (event.data?.type !== "REAPER_NOTIFICATION_CLICK") return;
@@ -252,11 +267,12 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   }, []);
 
   /**
-   * Shared https links open a browser tab first. Chrome blocks
-   * clients.openWindow from a SW `message` (only notificationclick gets a
-   * window token), so we ask the SW to show an OS toast instead — tapping it
-   * uses the same openWindow path as real notifications. Never auto-close
-   * the tab (that left users with nothing when openWindow failed).
+   * Shared https links open a browser tab first. Chrome blocks openWindow/focus
+   * from a SW `message`, so we:
+   * 1) Ask the SW to navigate (+ try focus) an already-open PWA window
+   * 2) If the app isn't running / couldn't take focus, show an in-page
+   *    target=_blank link — Chrome's navigation capturing can route that
+   *    click into the installed PWA without an OS notification.
    */
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -270,6 +286,9 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
       return;
     }
     if (!isHandoffDeepLink(url)) return;
+
+    const pathHref = `${url.pathname}${url.search}${url.hash}`;
+    setHandoffHref(pathHref);
 
     try {
       if (sessionStorage.getItem(HANDOFF_SESSION_KEY) === url.href) return;
@@ -288,30 +307,18 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
         /* ignore */
       }
 
-      // Notification permission required for the toast → openWindow handoff.
-      if (typeof Notification !== "undefined") {
-        if (Notification.permission === "default") {
-          try {
-            await Notification.requestPermission();
-          } catch {
-            /* ignore */
-          }
-        }
-        if (Notification.permission !== "granted") {
-          if (!cancelled) setHandoffHint(true);
-          return;
-        }
-      }
-
       const reg = await navigator.serviceWorker.ready;
       const worker = reg.active;
       if (!worker) {
-        if (!cancelled) setHandoffHint(true);
+        if (!cancelled) {
+          setHandoffVia("cold");
+          setHandoffHint(true);
+        }
         return;
       }
       worker.postMessage({
         type: "REAPER_OPEN_IN_PWA",
-        href: `${url.pathname}${url.search}${url.hash}`,
+        href: pathHref,
       });
     })();
 
@@ -433,19 +440,33 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
             <div className="min-w-0 flex-1 text-sm">
               <p className="font-medium text-[var(--text)]">Open in Reaper</p>
               <p className="mt-0.5 text-[var(--text-muted)]">
-                {typeof Notification !== "undefined" &&
-                Notification.permission === "granted"
-                  ? "Tap the “Open in Reaper” notification to launch the installed app. This tab stays open either way."
-                  : "Open the installed Reaper app from your taskbar or Start menu to view this link. Allow notifications to hand off automatically next time."}
+                {handoffVia === "navigated"
+                  ? "This link is ready in the app window. Use Open below if it didn’t come to the front."
+                  : "Open this link in the installed app. This tab stays open either way."}
               </p>
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setHandoffHint(false)}
-            >
-              Dismiss
-            </Button>
+            <div className="flex shrink-0 flex-col gap-1.5">
+              {/*
+                target=_blank + noopener is capturable into the installed PWA on
+                Chrome 139+ (navigation capturing). Same-tab links are not.
+              */}
+              <a
+                href={handoffHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonClass({ variant: "primary" })}
+                onClick={() => setHandoffHint(false)}
+              >
+                Open
+              </a>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setHandoffHint(false)}
+              >
+                Dismiss
+              </Button>
+            </div>
           </div>
         </div>
       ) : null}

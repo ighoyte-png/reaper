@@ -1,6 +1,6 @@
 /* Reaper notification service worker — enables PWA-branded OS toasts when installed.
  * Bump REAPER_SW_REV when this file changes so browsers pick up a new worker. */
-const REAPER_SW_REV = "0.4.498";
+const REAPER_SW_REV = "0.4.499";
 void REAPER_SW_REV;
 
 /** Client ids last reported as display-mode: standalone (installed PWA window). */
@@ -162,11 +162,13 @@ self.addEventListener("message", (event) => {
   if (data.type !== "REAPER_OPEN_IN_PWA") return;
 
   /**
-   * Browser-tab deep links cannot call clients.openWindow from a `message`
-   * event (Chrome only grants that token on notificationclick). Show an OS
-   * toast instead; tapping it reuses the notificationclick → openWindow path.
+   * Browser-tab deep links cannot call clients.openWindow / reliably focus()
+   * from a `message` event. If the installed PWA is already open, navigate it
+   * (and try focus). Cold start is handled in-page via a target=_blank link
+   * that Chrome's navigation capturing can route into the PWA — no OS toast.
    */
   const href = String(data.href || "/");
+  const targetUrl = absoluteHref(href);
 
   event.waitUntil(
     (async () => {
@@ -177,38 +179,43 @@ self.addEventListener("message", (event) => {
       const sourceId =
         source && "id" in source ? String(source.id) : null;
 
-      // Quietly navigate a known standalone window if one is already open.
-      // focus()/openWindow are blocked here — notificationclick owns those.
       let navigatedOther = false;
+      let focused = false;
       for (const client of all) {
         if (sourceId && client.id === sourceId) continue;
         if (!standaloneClientIds.has(client.id)) continue;
+
         client.postMessage({
           type: "REAPER_NOTIFICATION_CLICK",
           href,
           notificationId: null,
         });
+        if (typeof client.navigate === "function") {
+          try {
+            await client.navigate(targetUrl);
+          } catch {
+            /* ignore — postMessage navigation still applied */
+          }
+        }
         navigatedOther = true;
+
+        if (typeof client.focus === "function") {
+          try {
+            await client.focus();
+            focused = true;
+          } catch {
+            /* Chrome blocks focus outside notificationclick */
+          }
+        }
         break;
       }
-
-      await self.registration.showNotification("Open in Reaper", {
-        body: navigatedOther
-          ? "Tap to bring the app forward"
-          : "Tap to open this link in the app",
-        icon: "/pwa-icons/icon-192.png",
-        badge: "/pwa-icons/icon-192.png",
-        tag: "reaper-deep-link-handoff",
-        data: { href, notificationId: undefined, handoff: true },
-        renotify: true,
-        requireInteraction: true,
-      });
 
       if (source && "postMessage" in source) {
         source.postMessage({
           type: "REAPER_PWA_HANDOFF_RESULT",
-          via: "notification",
+          via: focused ? "focused" : navigatedOther ? "navigated" : "cold",
           navigatedOther,
+          focused,
         });
       }
     })(),
