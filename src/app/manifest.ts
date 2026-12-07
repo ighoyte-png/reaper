@@ -26,8 +26,9 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#111111",
     theme_color: "#111111",
     launch_handler: {
-      // Prefer navigating an existing PWA window when a shared link is opened.
-      client_mode: ["navigate-existing", "auto"],
+      // Reuse the open PWA window. Do not fall back to "auto" — on desktop
+      // Chrome that means navigate-new and spawns a second app window.
+      client_mode: ["focus-existing", "navigate-existing"],
     },
     // Used by getInstalledRelatedApps() so browser tabs can detect install
     // and hand deep links to the PWA via the service worker (like notifications).

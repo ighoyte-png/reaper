@@ -431,6 +431,46 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
     writeDismissed();
   }
 
+  function openInExistingPwa() {
+    setHandoffHint(false);
+
+    // Best-effort: tell the SW to navigate any known standalone window first.
+    try {
+      navigator.serviceWorker?.controller?.postMessage({
+        type: "REAPER_OPEN_IN_PWA",
+        href: handoffHref,
+      });
+    } catch {
+      /* ignore */
+    }
+
+    // Capturable target=_blank launch. With launch_handler focus-existing /
+    // navigate-existing, Chrome should reuse the open PWA instead of spawning
+    // a second window; launchQueue handles the deep link in that client.
+    try {
+      const absolute = new URL(handoffHref, window.location.origin).href;
+      const anchor = document.createElement("a");
+      anchor.href = absolute;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch {
+      window.open(handoffHref, "_blank", "noopener,noreferrer");
+    }
+
+    // Best-effort: tabs the user opened (e.g. from Slack) often ignore close().
+    window.setTimeout(() => {
+      try {
+        window.close();
+      } catch {
+        /* ignore */
+      }
+    }, 100);
+  }
+
   return (
     <PwaInstallContext.Provider value={value}>
       {children}
@@ -441,24 +481,18 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
               <p className="font-medium text-[var(--text)]">Open in Reaper</p>
               <p className="mt-0.5 text-[var(--text-muted)]">
                 {handoffVia === "navigated"
-                  ? "This link is ready in the app window. Use Open below if it didn’t come to the front."
-                  : "Open this link in the installed app. This tab stays open either way."}
+                  ? "This link is ready in the app. Open brings that window forward and closes this tab."
+                  : "Open the installed app for this link. This tab will try to close afterward."}
               </p>
             </div>
             <div className="flex shrink-0 flex-col gap-1.5">
-              {/*
-                target=_blank + noopener is capturable into the installed PWA on
-                Chrome 139+ (navigation capturing). Same-tab links are not.
-              */}
-              <a
-                href={handoffHref}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
                 className={buttonClass({ variant: "primary" })}
-                onClick={() => setHandoffHint(false)}
+                onClick={openInExistingPwa}
               >
                 Open
-              </a>
+              </button>
               <Button
                 type="button"
                 variant="ghost"

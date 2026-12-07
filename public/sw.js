@@ -1,6 +1,6 @@
 /* Reaper notification service worker — enables PWA-branded OS toasts when installed.
  * Bump REAPER_SW_REV when this file changes so browsers pick up a new worker. */
-const REAPER_SW_REV = "0.4.499";
+const REAPER_SW_REV = "0.4.500";
 void REAPER_SW_REV;
 
 /** Client ids last reported as display-mode: standalone (installed PWA window). */
