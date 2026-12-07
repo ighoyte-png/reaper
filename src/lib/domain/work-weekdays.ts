@@ -1,5 +1,5 @@
-import { getISODay, parseISO } from "date-fns";
-import { workingDaysBetween } from "@/lib/domain/dates";
+import { addDays, getISODay, isWeekend, parseISO } from "date-fns";
+import { toDateKey, workingDaysBetween } from "@/lib/domain/dates";
 
 /** ISO weekday numbers Mon=1 … Fri=5 (matches Postgres extract(isodow)). */
 export const DEFAULT_WORK_WEEKDAYS: readonly number[] = [1, 2, 3, 4, 5];
@@ -59,6 +59,33 @@ export function nonWorkWeekdayDatesInRange(
     const iso = getISODay(parseISO(day));
     return !allowed.has(iso);
   });
+}
+
+/** Contiguous working-day ranges of permanent non-work weekdays. */
+export function nonWorkWeekdayRangesInRange(
+  person: Pick<{ work_weekdays?: number[] | null }, "work_weekdays"> | null | undefined,
+  startDate: string,
+  endDate: string,
+): { start: string; end: string }[] {
+  const days = nonWorkWeekdayDatesInRange(person, startDate, endDate);
+  if (days.length === 0) return [];
+  const ranges: { start: string; end: string }[] = [];
+  let start = days[0]!;
+  let end = days[0]!;
+  for (let i = 1; i < days.length; i += 1) {
+    const next = days[i]!;
+    let cursor = addDays(parseISO(end), 1);
+    while (isWeekend(cursor)) cursor = addDays(cursor, 1);
+    if (toDateKey(cursor) === next) {
+      end = next;
+    } else {
+      ranges.push({ start, end });
+      start = next;
+      end = next;
+    }
+  }
+  ranges.push({ start, end });
+  return ranges;
 }
 
 /** Toggle one Mon–Fri day; always keeps at least one selected. */

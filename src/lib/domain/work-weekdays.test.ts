@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isPersonWorkWeekday,
   nonWorkWeekdayDatesInRange,
+  nonWorkWeekdayRangesInRange,
   normalizeWorkWeekdays,
   toggleWorkWeekday,
 } from "@/lib/domain/work-weekdays";
@@ -43,5 +44,23 @@ describe("isPersonWorkWeekday / nonWorkWeekdayDatesInRange", () => {
     expect(
       nonWorkWeekdayDatesInRange(person, "2026-03-16", "2026-03-20"),
     ).toEqual(["2026-03-16", "2026-03-20"]);
+  });
+
+  it("groups contiguous non-work weekdays into ranges", () => {
+    // Mon off, Tue–Thu on, Fri off → two single-day ranges
+    expect(
+      nonWorkWeekdayRangesInRange(person, "2026-03-16", "2026-03-20"),
+    ).toEqual([
+      { start: "2026-03-16", end: "2026-03-16" },
+      { start: "2026-03-20", end: "2026-03-20" },
+    ]);
+    // Mon–Tue off
+    expect(
+      nonWorkWeekdayRangesInRange(
+        { work_weekdays: [3, 4, 5] },
+        "2026-03-16",
+        "2026-03-20",
+      ),
+    ).toEqual([{ start: "2026-03-16", end: "2026-03-17" }]);
   });
 });

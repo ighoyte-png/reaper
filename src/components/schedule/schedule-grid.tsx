@@ -113,6 +113,7 @@ import { fullDayLeaveDatesInRange } from "@/lib/domain/project-manager-schedule"
 import {
   isPersonWorkWeekday,
   nonWorkWeekdayDatesInRange,
+  nonWorkWeekdayRangesInRange,
 } from "@/lib/domain/work-weekdays";
 import {
   assignmentPlacementConflicts,
@@ -4802,35 +4803,40 @@ export function ScheduleGrid() {
                           )
                         : null;
 
-                    const projectLeaveFills = columns
-                      .filter((col) => {
-                        if (
-                          availableHoursInRange(
-                            person,
-                            col.startKey,
-                            col.endKey,
-                            state.leave_days,
-                          ) > 0
-                        ) {
-                          return false;
-                        }
-                        // Day view: leave blocks own full-day leave wash;
-                        // only wash permanent non-work weekdays here.
-                        if (zoom === "day") {
-                          return (
-                            !isOnFullDayLeave(
-                              person.id,
-                              col.startKey,
-                              state.leave_days,
-                            ) && !isPersonWorkWeekday(person, col.startKey)
-                          );
-                        }
-                        return true;
-                      })
-                      .map((col) => ({
-                        start: col.startKey,
-                        end: col.endKey,
-                      }));
+                    // Permanent non-work weekdays (Schedule N/A wash) — not leave.
+                    const nonWorkRanges = nonWorkWeekdayRangesInRange(
+                      person,
+                      startKey,
+                      endKey,
+                    ).filter((range) => {
+                      // Prefer leave styling when a full-day leave already covers
+                      // the column start (day view); avoid stacking labels.
+                      if (zoom !== "day") return true;
+                      return !isOnFullDayLeave(
+                        person.id,
+                        range.start,
+                        state.leave_days,
+                      );
+                    });
+                    // Soft project fills for week/month leave wash only.
+                    // Day-view non-work uses full-height N/A overlays instead.
+                    const projectLeaveFills =
+                      zoom === "day"
+                        ? []
+                        : columns
+                            .filter(
+                              (col) =>
+                                availableHoursInRange(
+                                  person,
+                                  col.startKey,
+                                  col.endKey,
+                                  state.leave_days,
+                                ) <= 0,
+                            )
+                            .map((col) => ({
+                              start: col.startKey,
+                              end: col.endKey,
+                            }));
 
                     function leaveBlockEditors(
                       block: LeaveBlock,
@@ -5083,6 +5089,7 @@ export function ScheduleGrid() {
                         interactive={canManage}
                         cursorClassName="cursor-pointer"
                         title={canManage ? "Paint Partial Day" : undefined}
+                        disabledRanges={nonWorkRanges}
                         onColumnPointerEnter={(col) => {
                           if (
                             leaveDragSnapshot.current &&
@@ -5114,6 +5121,9 @@ export function ScheduleGrid() {
                         onColumnPointerDown={(col, e) => {
                           if (e.button !== 0) return;
                           if (!canManage || zoom !== "day") return;
+                          if (!isPersonWorkWeekday(person, col.startKey)) {
+                            return;
+                          }
                           const leaveInBand = isOnLeave(
                             person.id,
                             col.startKey,
@@ -5140,6 +5150,9 @@ export function ScheduleGrid() {
                             return;
                           }
                           if (!canManage || zoom !== "day") return;
+                          if (!isPersonWorkWeekday(person, col.startKey)) {
+                            return;
+                          }
                           const leaveInBand = isOnLeave(
                             person.id,
                             col.startKey,
@@ -5266,8 +5279,9 @@ export function ScheduleGrid() {
                                   )
                                 : undefined
                             }
-                            disabledRanges={
-                              editForm &&
+                            disabledRanges={[
+                              ...nonWorkRanges,
+                              ...(editForm &&
                               (editForm.recurrence ?? "none") === "weekly" &&
                               editForm.project_id === project.id
                                 ? projectTimelineDisabledRanges(
@@ -5275,8 +5289,8 @@ export function ScheduleGrid() {
                                     startKey,
                                     endKey,
                                   )
-                                : undefined
-                            }
+                                : []),
+                            ]}
                             interactive={canManage}
                             cursorClassName="cursor-pointer"
                             onColumnPointerEnter={(col) => {
@@ -6109,12 +6123,45 @@ export function ScheduleGrid() {
                     );
                   })}
 
-                  {/* Full-height wash for Full Day / Statutory / Sick / Training (day view only) */}
+                  {/* Full-height wash: Full Day leave + permanent non-work N/A */}
                   {zoom === "day" ? (
                     <div
                       className="pointer-events-none absolute bottom-0 top-0 z-[12]"
                       style={{ left: LABEL_PX, width: tw }}
                     >
+                      {nonWorkRanges.map((range) => {
+                        const geo = spanColumnsPx(
+                          columns,
+                          range.start,
+                          range.end,
+                        );
+                        if (!geo) return null;
+                        return (
+                          <div
+                            key={`na:${range.start}:${range.end}`}
+                            data-schedule-block
+                            className="pointer-events-none absolute inset-y-0 z-[12] flex flex-col rounded-sm border border-[var(--leave-block)]/50 px-1 text-[10px] font-medium leading-none text-[var(--leave-block-fg)]"
+                            style={{
+                              left: geo.left,
+                              width: geo.width,
+                              backgroundColor: "var(--leave-block-wash)",
+                              backgroundImage:
+                                "repeating-linear-gradient(-45deg, transparent, transparent 4px, var(--leave-block-hatch) 4px, var(--leave-block-hatch) 8px)",
+                            }}
+                            title="N/A"
+                          >
+                            <div
+                              className="relative flex w-full items-center gap-0.5 px-0"
+                              style={{
+                                height: DAY_H,
+                                marginTop: DAY_PAD_Y,
+                              }}
+                            >
+                              <span className="truncate">N/A</span>
+                            </div>
+                          </div>
+                        );
+                      })}
                       {fullLeaveBlocks.map((block) =>
                         leaveBlockEditors(block, true),
                       )}
