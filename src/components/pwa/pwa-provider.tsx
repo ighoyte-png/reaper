@@ -18,9 +18,12 @@ import { createClient } from "@/lib/supabase/client";
 
 const DISMISS_UNTIL_KEY = "reaper:pwa-install-dismiss-until";
 const LEGACY_DISMISS_KEY = "reaper:pwa-install-dismissed";
+/** Set when the user has run Reaper as an installed PWA (standalone). */
+const PWA_SEEN_STANDALONE_KEY = "reaper:pwa-seen-standalone";
 /** After "Not now", wait this long before auto-prompting again. */
 const DISMISS_MS = 14 * 24 * 60 * 60 * 1000;
 const REAPER_NOTIF_PARAM = "reaper_notif";
+const HANDOFF_SESSION_KEY = "reaper:pwa-handoff-attempted";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -57,6 +60,47 @@ function isStandaloneDisplay(): boolean {
   if (window.matchMedia("(display-mode: standalone)").matches) return true;
   const nav = window.navigator as Navigator & { standalone?: boolean };
   return Boolean(nav.standalone);
+}
+
+function markPwaSeenStandalone() {
+  try {
+    window.localStorage.setItem(PWA_SEEN_STANDALONE_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+}
+
+function hasSeenStandalonePwa(): boolean {
+  try {
+    return window.localStorage.getItem(PWA_SEEN_STANDALONE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Deep links worth handing off into the installed PWA (same as share/notif). */
+function isHandoffDeepLink(url: URL): boolean {
+  return (
+    url.searchParams.has("task") ||
+    url.searchParams.has("comment") ||
+    url.searchParams.has("assignment") ||
+    url.searchParams.has("milestone") ||
+    url.searchParams.has(REAPER_NOTIF_PARAM)
+  );
+}
+
+async function isInstalledPwaPresent(): Promise<boolean> {
+  if (hasSeenStandalonePwa()) return true;
+  const nav = navigator as Navigator & {
+    getInstalledRelatedApps?: () => Promise<unknown[]>;
+  };
+  if (typeof nav.getInstalledRelatedApps !== "function") return false;
+  try {
+    const apps = await nav.getInstalledRelatedApps();
+    return Array.isArray(apps) && apps.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function navigateLaunchTarget(
@@ -148,7 +192,9 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   routerRef.current = router;
 
   useEffect(() => {
-    setIsInstalled(isStandaloneDisplay());
+    const standalone = isStandaloneDisplay();
+    setIsInstalled(standalone);
+    if (standalone) markPwaSeenStandalone();
   }, []);
 
   useEffect(() => {
@@ -178,6 +224,61 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
     navigator.serviceWorker.addEventListener("message", onMessage);
     return () =>
       navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []);
+
+  /**
+   * Shared https links still open a browser tab first (OS → Chrome). Once the
+   * app boots there, ask the SW to openWindow/focus the PWA — same capturable
+   * path as notification clicks.
+   */
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!("serviceWorker" in navigator)) return;
+    if (isStandaloneDisplay()) return;
+
+    let url: URL;
+    try {
+      url = new URL(window.location.href);
+    } catch {
+      return;
+    }
+    if (!isHandoffDeepLink(url)) return;
+
+    try {
+      if (sessionStorage.getItem(HANDOFF_SESSION_KEY) === url.href) return;
+    } catch {
+      /* ignore */
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const installed = await isInstalledPwaPresent();
+      if (cancelled || !installed) return;
+      const reg = await navigator.serviceWorker.ready;
+      const worker = reg.active;
+      if (!worker) return;
+      try {
+        sessionStorage.setItem(HANDOFF_SESSION_KEY, url.href);
+      } catch {
+        /* ignore */
+      }
+      worker.postMessage({
+        type: "REAPER_OPEN_IN_PWA",
+        href: `${url.pathname}${url.search}${url.hash}`,
+      });
+      // User-opened tabs often refuse close(); best-effort only.
+      window.setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          /* ignore */
+        }
+      }, 400);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Cold start from OS toast (openWindow appended ?reaper_notif=).

@@ -29,10 +29,15 @@ export default function manifest(): MetadataRoute.Manifest {
       // Prefer navigating an existing PWA window when a shared link is opened.
       client_mode: ["navigate-existing", "auto"],
     },
-    // Chromium link capturing: open in-scope URLs in the installed PWA.
-    capture_links: "existing-client-navigate",
-    handle_links: "preferred",
-    url_handlers: [{ origin }],
+    // Used by getInstalledRelatedApps() so browser tabs can detect install
+    // and hand deep links to the PWA via the service worker (like notifications).
+    related_applications: [
+      {
+        platform: "webapp",
+        url: `${origin}/manifest.webmanifest`,
+      },
+    ],
+    prefer_related_applications: false,
     icons: [
       {
         src: "/pwa-icons/icon-192.png",

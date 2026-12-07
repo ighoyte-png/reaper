@@ -1,6 +1,6 @@
 /* Reaper notification service worker — enables PWA-branded OS toasts when installed.
  * Bump REAPER_SW_REV when this file changes so browsers pick up a new worker. */
-const REAPER_SW_REV = "0.4.311";
+const REAPER_SW_REV = "0.4.497";
 void REAPER_SW_REV;
 
 self.addEventListener("install", (event) => {
@@ -119,6 +119,45 @@ self.addEventListener("notificationclick", (event) => {
       }
       if (self.clients.openWindow) {
         await self.clients.openWindow(launchHref());
+      }
+    })(),
+  );
+});
+
+/**
+ * Browser-tab deep links ask the SW to open/focus the installed PWA the same
+ * way notification clicks do (clients.openWindow is navigation-capturable).
+ */
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "REAPER_OPEN_IN_PWA") return;
+  const href = String(data.href || "/");
+  const sourceId =
+    event.source && "id" in event.source
+      ? String(event.source.id)
+      : null;
+
+  event.waitUntil(
+    (async () => {
+      const all = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      // Prefer an existing window that isn't the browser tab requesting handoff.
+      for (const client of all) {
+        if (sourceId && client.id === sourceId) continue;
+        if ("focus" in client) {
+          await client.focus();
+          client.postMessage({
+            type: "REAPER_NOTIFICATION_CLICK",
+            href,
+            notificationId: null,
+          });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(href);
       }
     })(),
   );
