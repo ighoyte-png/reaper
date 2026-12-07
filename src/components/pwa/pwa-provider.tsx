@@ -163,6 +163,7 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   const [isInstalled, setIsInstalled] = useState(false);
   const [canInstall, setCanInstall] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const [handoffHint, setHandoffHint] = useState(false);
 
   const markOsNotificationRead = useCallback(
     (notificationId: string | null | undefined) => {
@@ -200,9 +201,26 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
 
+    const announceStandalone = (worker: ServiceWorker | null | undefined) => {
+      if (!worker) return;
+      worker.postMessage({
+        type: "REAPER_PWA_CLIENT",
+        standalone: isStandaloneDisplay(),
+      });
+    };
+
     void navigator.serviceWorker
       .register("/sw.js")
-      .then(() => {
+      .then(async (reg) => {
+        announceStandalone(reg.active);
+        // After skipWaiting + claim, the controlling worker may change.
+        navigator.serviceWorker.addEventListener(
+          "controllerchange",
+          () => {
+            announceStandalone(navigator.serviceWorker.controller);
+          },
+          { once: true },
+        );
         void import("@/lib/web-push-client").then(({ ensurePushSubscription }) => {
           void ensurePushSubscription();
         });
@@ -211,7 +229,14 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
         /* ignore — private mode / unsupported */
       });
 
+    // Also announce once we already have a controller (subsequent loads).
+    announceStandalone(navigator.serviceWorker.controller);
+
     const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "REAPER_PWA_HANDOFF_RESULT") {
+        setHandoffHint(true);
+        return;
+      }
       if (event.data?.type !== "REAPER_NOTIFICATION_CLICK") return;
       const href = event.data?.href;
       const notificationId =
@@ -227,9 +252,11 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   }, []);
 
   /**
-   * Shared https links still open a browser tab first (OS → Chrome). Once the
-   * app boots there, ask the SW to openWindow/focus the PWA — same capturable
-   * path as notification clicks.
+   * Shared https links open a browser tab first. Chrome blocks
+   * clients.openWindow from a SW `message` (only notificationclick gets a
+   * window token), so we ask the SW to show an OS toast instead — tapping it
+   * uses the same openWindow path as real notifications. Never auto-close
+   * the tab (that left users with nothing when openWindow failed).
    */
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -254,26 +281,38 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
     void (async () => {
       const installed = await isInstalledPwaPresent();
       if (cancelled || !installed) return;
-      const reg = await navigator.serviceWorker.ready;
-      const worker = reg.active;
-      if (!worker) return;
+
       try {
         sessionStorage.setItem(HANDOFF_SESSION_KEY, url.href);
       } catch {
         /* ignore */
       }
+
+      // Notification permission required for the toast → openWindow handoff.
+      if (typeof Notification !== "undefined") {
+        if (Notification.permission === "default") {
+          try {
+            await Notification.requestPermission();
+          } catch {
+            /* ignore */
+          }
+        }
+        if (Notification.permission !== "granted") {
+          if (!cancelled) setHandoffHint(true);
+          return;
+        }
+      }
+
+      const reg = await navigator.serviceWorker.ready;
+      const worker = reg.active;
+      if (!worker) {
+        if (!cancelled) setHandoffHint(true);
+        return;
+      }
       worker.postMessage({
         type: "REAPER_OPEN_IN_PWA",
         href: `${url.pathname}${url.search}${url.hash}`,
       });
-      // User-opened tabs often refuse close(); best-effort only.
-      window.setTimeout(() => {
-        try {
-          window.close();
-        } catch {
-          /* ignore */
-        }
-      }, 400);
     })();
 
     return () => {
@@ -388,6 +427,28 @@ export function PwaProvider({ children }: { children?: ReactNode }) {
   return (
     <PwaInstallContext.Provider value={value}>
       {children}
+      {handoffHint && !isInstalled ? (
+        <div className="pointer-events-none fixed bottom-4 left-4 right-4 z-[80] flex justify-center sm:left-auto sm:right-4 sm:justify-end">
+          <div className="pointer-events-auto flex max-w-md items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] p-3 shadow-lg">
+            <div className="min-w-0 flex-1 text-sm">
+              <p className="font-medium text-[var(--text)]">Open in Reaper</p>
+              <p className="mt-0.5 text-[var(--text-muted)]">
+                {typeof Notification !== "undefined" &&
+                Notification.permission === "granted"
+                  ? "Tap the “Open in Reaper” notification to launch the installed app. This tab stays open either way."
+                  : "Open the installed Reaper app from your taskbar or Start menu to view this link. Allow notifications to hand off automatically next time."}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setHandoffHint(false)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {showHint && canInstall && !isInstalled ? (
         <div className="pointer-events-none fixed bottom-4 left-4 right-4 z-[80] flex justify-center sm:left-auto sm:right-4 sm:justify-end">
           <div className="pointer-events-auto flex max-w-md items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] p-3 shadow-lg">

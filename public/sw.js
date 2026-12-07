@@ -1,15 +1,30 @@
 /* Reaper notification service worker — enables PWA-branded OS toasts when installed.
  * Bump REAPER_SW_REV when this file changes so browsers pick up a new worker. */
-const REAPER_SW_REV = "0.4.497";
+const REAPER_SW_REV = "0.4.498";
 void REAPER_SW_REV;
 
-self.addEventListener("install", (event) => {
+/** Client ids last reported as display-mode: standalone (installed PWA window). */
+const standaloneClientIds = new Set();
+
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
+
+function absoluteHref(href) {
+  try {
+    const base =
+      typeof self !== "undefined" && self.registration
+        ? self.registration.scope
+        : "/";
+    return new URL(href, base).href;
+  } catch {
+    return href;
+  }
+}
 
 /** Web Push → OS toast when no focused app window (avoids duplicate with open-tab toasts). */
 self.addEventListener("push", (event) => {
@@ -84,19 +99,18 @@ self.addEventListener("notificationclick", (event) => {
   const notificationId = data.notificationId
     ? String(data.notificationId)
     : undefined;
+  const isHandoff =
+    event.notification.tag === "reaper-deep-link-handoff" ||
+    data.handoff === true;
 
   function launchHref() {
-    if (!notificationId) return href;
+    if (!notificationId) return absoluteHref(href);
     try {
-      const base =
-        typeof self !== "undefined" && self.registration
-          ? self.registration.scope
-          : "/";
-      const u = new URL(href, base);
+      const u = new URL(absoluteHref(href));
       u.searchParams.set("reaper_notif", notificationId);
-      return u.pathname + u.search + u.hash;
+      return u.href;
     } catch {
-      return href;
+      return absoluteHref(href);
     }
   }
 
@@ -106,17 +120,24 @@ self.addEventListener("notificationclick", (event) => {
         type: "window",
         includeUncontrolled: true,
       });
-      for (const client of all) {
-        if ("focus" in client) {
-          await client.focus();
-          client.postMessage({
-            type: "REAPER_NOTIFICATION_CLICK",
-            href,
-            notificationId,
-          });
-          return;
-        }
+
+      // Prefer known standalone (installed PWA) windows over browser tabs.
+      const standalone = all.filter((c) => standaloneClientIds.has(c.id));
+      const preferred = standalone.length > 0 ? standalone : isHandoff ? [] : all;
+
+      for (const client of preferred) {
+        if (!("focus" in client)) continue;
+        await client.focus();
+        client.postMessage({
+          type: "REAPER_NOTIFICATION_CLICK",
+          href,
+          notificationId,
+        });
+        return;
       }
+
+      // Handoff toasts: openWindow so Chrome routes into the installed PWA
+      // instead of focusing the browser tab that requested the handoff.
       if (self.clients.openWindow) {
         await self.clients.openWindow(launchHref());
       }
@@ -124,18 +145,28 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-/**
- * Browser-tab deep links ask the SW to open/focus the installed PWA the same
- * way notification clicks do (clients.openWindow is navigation-capturable).
- */
 self.addEventListener("message", (event) => {
   const data = event.data;
-  if (!data || data.type !== "REAPER_OPEN_IN_PWA") return;
+  if (!data || typeof data !== "object") return;
+  const source = event.source;
+
+  if (data.type === "REAPER_PWA_CLIENT") {
+    if (source && "id" in source) {
+      const id = String(source.id);
+      if (data.standalone) standaloneClientIds.add(id);
+      else standaloneClientIds.delete(id);
+    }
+    return;
+  }
+
+  if (data.type !== "REAPER_OPEN_IN_PWA") return;
+
+  /**
+   * Browser-tab deep links cannot call clients.openWindow from a `message`
+   * event (Chrome only grants that token on notificationclick). Show an OS
+   * toast instead; tapping it reuses the notificationclick → openWindow path.
+   */
   const href = String(data.href || "/");
-  const sourceId =
-    event.source && "id" in event.source
-      ? String(event.source.id)
-      : null;
 
   event.waitUntil(
     (async () => {
@@ -143,21 +174,42 @@ self.addEventListener("message", (event) => {
         type: "window",
         includeUncontrolled: true,
       });
-      // Prefer an existing window that isn't the browser tab requesting handoff.
+      const sourceId =
+        source && "id" in source ? String(source.id) : null;
+
+      // Quietly navigate a known standalone window if one is already open.
+      // focus()/openWindow are blocked here — notificationclick owns those.
+      let navigatedOther = false;
       for (const client of all) {
         if (sourceId && client.id === sourceId) continue;
-        if ("focus" in client) {
-          await client.focus();
-          client.postMessage({
-            type: "REAPER_NOTIFICATION_CLICK",
-            href,
-            notificationId: null,
-          });
-          return;
-        }
+        if (!standaloneClientIds.has(client.id)) continue;
+        client.postMessage({
+          type: "REAPER_NOTIFICATION_CLICK",
+          href,
+          notificationId: null,
+        });
+        navigatedOther = true;
+        break;
       }
-      if (self.clients.openWindow) {
-        await self.clients.openWindow(href);
+
+      await self.registration.showNotification("Open in Reaper", {
+        body: navigatedOther
+          ? "Tap to bring the app forward"
+          : "Tap to open this link in the app",
+        icon: "/pwa-icons/icon-192.png",
+        badge: "/pwa-icons/icon-192.png",
+        tag: "reaper-deep-link-handoff",
+        data: { href, notificationId: undefined, handoff: true },
+        renotify: true,
+        requireInteraction: true,
+      });
+
+      if (source && "postMessage" in source) {
+        source.postMessage({
+          type: "REAPER_PWA_HANDOFF_RESULT",
+          via: "notification",
+          navigatedOther,
+        });
       }
     })(),
   );
