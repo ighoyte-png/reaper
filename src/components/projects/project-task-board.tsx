@@ -44,6 +44,7 @@ import {
   Pencil,
   Plus,
   Reply,
+  Share2,
   SmilePlus,
   Star,
   StickyNote,
@@ -79,6 +80,7 @@ import { EntityFileAttachments } from "@/components/ui/file-attachments";
 import { listEntityFileAttachments, syncInlineAttachmentsFromHtml, cleanupEntityAttachmentsClient } from "@/lib/storage/client-upload";
 import { useData } from "@/lib/data/store";
 import { useAppHref, useProjectHref } from "@/lib/hooks/use-app-href";
+import { absoluteAppUrl, shareOrCopyAppLink } from "@/lib/share/app-link";
 import {
   boundTasksNotesHtml,
   calendarDayDelta,
@@ -309,6 +311,10 @@ type BoardCtx = {
    * with ?task= for highlight scroll — same deep-link as the dashboard.
    */
   hubTaskHref: ((taskId: string) => string) | null;
+  /** Share/copy a deep link to a task (?task=). */
+  shareTaskLink: ((taskId: string) => Promise<void>) | null;
+  /** Share/copy a deep link to a comment (?task=&comment=). */
+  shareCommentLink: ((taskId: string, commentId: string) => Promise<void>) | null;
   /** Deep-link target from ?task= — slight blue highlight. */
   focusTaskId: string | null;
   /** Deep-link target from ?comment= — highlight/scroll this comment. */
@@ -2674,6 +2680,29 @@ export function ProjectTaskBoard({
       compact && project
         ? (taskId: string) => projectHref(project, `task=${taskId}`)
         : null,
+    shareTaskLink: project
+      ? async (taskId: string) => {
+          const path = projectHref(project, `task=${taskId}`);
+          const result = await shareOrCopyAppLink({
+            url: absoluteAppUrl(path),
+            title: "Task",
+          });
+          if (result === "copied") toast("Link copied");
+        }
+      : null,
+    shareCommentLink: project
+      ? async (taskId: string, commentId: string) => {
+          const path = projectHref(
+            project,
+            `task=${taskId}&comment=${commentId}`,
+          );
+          const result = await shareOrCopyAppLink({
+            url: absoluteAppUrl(path),
+            title: "Comment",
+          });
+          if (result === "copied") toast("Link copied");
+        }
+      : null,
     focusTaskId,
     focusCommentId,
     clearFocusTask,
@@ -5687,6 +5716,27 @@ function TaskRow({
               </button>
             ) : null;
 
+          const shareEl = ctx.shareTaskLink ? (
+            <button
+              type="button"
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer rounded text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--accent)]",
+                ctx.isPhone
+                  ? "p-1 opacity-100"
+                  : "p-0.5 opacity-0 group-hover:opacity-100",
+              )}
+              onPointerDown={(e) => multiSelectDrag && e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void ctx.shareTaskLink?.(task.id);
+              }}
+              aria-label="Share task link"
+              title="Share link"
+            >
+              <Share2 size={14} />
+            </button>
+          ) : null;
+
           const addSubtaskEl =
             listManage && depth === 0 ? (
               <button
@@ -5797,6 +5847,7 @@ function TaskRow({
                     {commentEl}
                     {descriptionEl}
                     {boundEl}
+                    {shareEl}
                     {editEl}
                     {addSubtaskEl}
                     {eyeEl}
@@ -5817,6 +5868,7 @@ function TaskRow({
                 {descriptionEl}
                 {boundEl}
                 {dueDateEl}
+                {shareEl}
                 {editEl}
               </div>
               {addSubtaskEl}
@@ -6151,7 +6203,8 @@ function CommentItem({
   const wasEdited = Boolean(
     comment.updated_at && comment.updated_at !== comment.created_at,
   );
-  const showActions = isAuthor || canDelete;
+  const canShare = Boolean(ctx.shareCommentLink);
+  const showActions = canShare || isAuthor || canDelete;
   const isFocusedComment = ctx.focusCommentId === comment.id;
   // Disable edit/delete hit-testing during text drag without a React re-render
   // (setState on mousedown remounts/shifts selection in Chromium).
@@ -6324,6 +6377,19 @@ function CommentItem({
                       : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto",
                   )}
                 >
+                  {canShare ? (
+                    <button
+                      type="button"
+                      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
+                      aria-label="Share comment link"
+                      title="Share link"
+                      onClick={() =>
+                        void ctx.shareCommentLink?.(comment.task_id, comment.id)
+                      }
+                    >
+                      <Share2 size={13} strokeWidth={1.75} />
+                    </button>
+                  ) : null}
                   {isAuthor ? (
                     <button
                       type="button"

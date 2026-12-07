@@ -26,9 +26,12 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#111111",
     theme_color: "#111111",
     launch_handler: {
-      client_mode: ["navigate-new", "auto"],
+      // Prefer navigating an existing PWA window when a shared link is opened.
+      client_mode: ["navigate-existing", "auto"],
     },
-    capture_links: "new-client",
+    // Chromium link capturing: open in-scope URLs in the installed PWA.
+    capture_links: "existing-client-navigate",
+    handle_links: "preferred",
     url_handlers: [{ origin }],
     icons: [
       {
