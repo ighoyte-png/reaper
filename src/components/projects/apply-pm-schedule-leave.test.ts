@@ -69,12 +69,12 @@ describe("applyProjectManagerScheduleTime leave overwrite", () => {
       assignments: [assignment({ id: "pm-old" })],
       leaveDays,
       newId: (prefix) => `${prefix}-${++n}`,
-      upsertAssignment: (a) => {
-        byId.set(a.id, a);
-      },
-      deleteAssignment: (id) => {
-        deleted.push(id);
-        byId.delete(id);
+      replaceAssignments: async ({ deleteIds, upserts }) => {
+        for (const id of deleteIds) {
+          deleted.push(id);
+          byId.delete(id);
+        }
+        for (const a of upserts) byId.set(a.id, a);
       },
     });
 
@@ -134,12 +134,12 @@ describe("applyProjectManagerScheduleTime leave overwrite", () => {
       leaveDays,
       assignmentBoundTasks: boundTasks,
       newId: (prefix) => `${prefix}-${++n}`,
-      upsertAssignment: (a) => {
-        byId.set(a.id, a);
-      },
-      deleteAssignment: (id) => {
-        deleted.push(id);
-        byId.delete(id);
+      replaceAssignments: async ({ deleteIds, upserts }) => {
+        for (const id of deleteIds) {
+          deleted.push(id);
+          byId.delete(id);
+        }
+        for (const a of upserts) byId.set(a.id, a);
       },
     });
 

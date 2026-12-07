@@ -108,8 +108,7 @@ export default function ProjectDetailPage() {
     exportProjectAsTemplate,
     updateProjectShare,
     toggleProjectFavorite,
-    upsertAssignment,
-    deleteAssignment,
+    replaceAssignments,
     upsertTaskList,
     ensureScheduleRange,
     clearProjectSandboxTrackedData,
@@ -1417,8 +1416,7 @@ export default function ProjectDetailPage() {
                       ) ?? null,
                     holidayCalendarDays: state.holiday_calendar_days,
                     newId,
-                    upsertAssignment,
-                    deleteAssignment,
+                    replaceAssignments,
                     ensureScheduleRange,
                   });
                   if (!result.created && result.reason) {
@@ -1511,8 +1509,7 @@ export default function ProjectDetailPage() {
                 ) ?? null,
               holidayCalendarDays: state.holiday_calendar_days,
               newId,
-              upsertAssignment,
-              deleteAssignment,
+              replaceAssignments,
               ensureScheduleRange,
             });
             if (!result.created && result.reason) {

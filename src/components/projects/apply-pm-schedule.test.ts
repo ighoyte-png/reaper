@@ -25,6 +25,20 @@ function assignment(partial: Partial<Assignment> & { id: string }): Assignment {
   };
 }
 
+function mockReplace(byId: Map<string, Assignment>, deleted: string[]) {
+  return vi.fn(
+    async (args: { deleteIds: string[]; upserts: Assignment[] }) => {
+      for (const id of args.deleteIds) {
+        deleted.push(id);
+        byId.delete(id);
+      }
+      for (const a of args.upserts) {
+        byId.set(a.id, a);
+      }
+    },
+  );
+}
+
 describe("applyProjectManagerScheduleTime bound-task protection", () => {
   it("does not delete protected assignments and punches their days", async () => {
     const existing = [
@@ -50,6 +64,7 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
     const deleted: string[] = [];
     const byId = new Map<string, Assignment>();
     let n = 0;
+    const replaceAssignments = mockReplace(byId, deleted);
 
     const result = await applyProjectManagerScheduleTime({
       organizationId: "org",
@@ -62,16 +77,11 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
       leaveDays: [],
       assignmentBoundTasks: boundTasks,
       newId: (prefix) => `${prefix}-${++n}`,
-      upsertAssignment: (a) => {
-        byId.set(a.id, a);
-      },
-      deleteAssignment: (id) => {
-        deleted.push(id);
-        byId.delete(id);
-      },
+      replaceAssignments,
     });
 
     expect(result.created).toBe(true);
+    expect(replaceAssignments).toHaveBeenCalledTimes(1);
     expect(deleted).toContain("pm-hours");
     expect(deleted).not.toContain("prod");
     expect(result.leaveTrimmed).toBe(true);
@@ -93,9 +103,10 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
     expect(booked.has("2026-08-24") || booked.has("2026-08-27")).toBe(true);
   });
 
-  it("never deletes a protected id even if punch returns it", async () => {
-    const deleteAssignment = vi.fn();
-    await applyProjectManagerScheduleTime({
+  it("never deletes a protected id when rebuilding around it", async () => {
+    const replaceAssignments = vi.fn(async () => {});
+    let n = 0;
+    const result = await applyProjectManagerScheduleTime({
       organizationId: "org",
       projectId: "proj-1",
       managerPersonId: "pm-1",
@@ -105,8 +116,8 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
       assignments: [
         assignment({
           id: "prod",
-          start_date: "2026-08-24",
-          end_date: "2026-08-28",
+          start_date: "2026-08-25",
+          end_date: "2026-08-26",
           hours_per_day: 8,
         }),
       ],
@@ -121,16 +132,22 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
           out_of_sync: false,
         },
       ],
-      newId: (prefix) => `${prefix}-x`,
-      upsertAssignment: () => {},
-      deleteAssignment,
+      newId: (prefix) => `${prefix}-${++n}`,
+      replaceAssignments,
     });
-    expect(deleteAssignment.mock.calls.map((c) => c[0])).not.toContain("prod");
+    expect(result.created).toBe(true);
+    expect(replaceAssignments).toHaveBeenCalledTimes(1);
+    const call = replaceAssignments.mock.calls[0]![0] as {
+      deleteIds: string[];
+    };
+    expect(call.deleteIds).not.toContain("prod");
   });
 
   it("protects assignments with bound-task notes even without bind rows", async () => {
     const deleted: string[] = [];
+    const byId = new Map<string, Assignment>();
     let n = 0;
+    const replaceAssignments = mockReplace(byId, deleted);
     await applyProjectManagerScheduleTime({
       organizationId: "org",
       projectId: "proj-1",
@@ -153,10 +170,7 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
       leaveDays: [],
       assignmentBoundTasks: [],
       newId: (prefix) => `${prefix}-${++n}`,
-      upsertAssignment: () => {},
-      deleteAssignment: (id) => {
-        deleted.push(id);
-      },
+      replaceAssignments,
     });
     expect(deleted).toContain("pm-hours");
     expect(deleted).not.toContain("prod-notes");
@@ -186,10 +200,9 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
         },
       ],
       newId: (prefix) => `${prefix}-${++n}`,
-      upsertAssignment: (a) => {
-        upserted.push(a);
+      replaceAssignments: async ({ upserts }) => {
+        upserted.push(...upserts);
       },
-      deleteAssignment: () => {},
     });
     for (const row of upserted) {
       for (const occ of expandAssignmentInRange(
@@ -201,5 +214,65 @@ describe("applyProjectManagerScheduleTime bound-task protection", () => {
         expect(days).not.toContain("2026-08-12");
       }
     }
+  });
+
+  it("awaits a single replaceAssignments call with deletes then upserts", async () => {
+    let resolved = false;
+    const replaceAssignments = vi.fn(
+      () =>
+        new Promise<{ deleteIds: string[]; upserts: Assignment[] } | void>(
+          (resolve) => {
+            setTimeout(() => {
+              resolved = true;
+              resolve();
+            }, 5);
+          },
+        ),
+    );
+    let n = 0;
+    const resultPromise = applyProjectManagerScheduleTime({
+      organizationId: "org",
+      projectId: "proj-1",
+      managerPersonId: "pm-1",
+      startDate: "2026-08-24",
+      endDate: "2026-08-28",
+      hoursPerDay: 0.25,
+      assignments: [assignment({ id: "pm-old", hours_per_day: 0.25 })],
+      leaveDays: [],
+      newId: (prefix) => `${prefix}-${++n}`,
+      replaceAssignments: async (args) => {
+        await replaceAssignments(args);
+      },
+    });
+    expect(resolved).toBe(false);
+    const result = await resultPromise;
+    expect(resolved).toBe(true);
+    expect(result.created).toBe(true);
+    expect(replaceAssignments).toHaveBeenCalledTimes(1);
+    const call = replaceAssignments.mock.calls[0]![0] as {
+      deleteIds: string[];
+      upserts: Assignment[];
+    };
+    expect(call.deleteIds).toEqual(["pm-old"]);
+    expect(call.upserts.length).toBeGreaterThan(0);
+  });
+
+  it("propagates replaceAssignments failures", async () => {
+    await expect(
+      applyProjectManagerScheduleTime({
+        organizationId: "org",
+        projectId: "proj-1",
+        managerPersonId: "pm-1",
+        startDate: "2026-08-24",
+        endDate: "2026-08-28",
+        hoursPerDay: 2,
+        assignments: [],
+        leaveDays: [],
+        newId: (prefix) => `${prefix}-1`,
+        replaceAssignments: async () => {
+          throw new Error("remote failed");
+        },
+      }),
+    ).rejects.toThrow("remote failed");
   });
 });

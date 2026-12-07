@@ -213,6 +213,7 @@ export function PublicShareProvider({
       deleteOrganizationEmoji: async () => {},
       upsertAssignment: () => {},
       deleteAssignment: () => {},
+      replaceAssignments: async () => {},
       setAssignmentBoundTasks: async () => {},
       clearAssignmentBoundTasks: async () => {},
       copyAssignmentBoundTasks: async () => {},

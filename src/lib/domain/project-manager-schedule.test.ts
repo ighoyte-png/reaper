@@ -307,3 +307,50 @@ describe("pmSeriesOutOfSyncWithTimeline", () => {
     ).toBe(true);
   });
 });
+
+describe("resolvePmScheduleIntent snap-aware stale check", () => {
+  it("does not overwrite when weekend project dates snap onto an existing Mon–Fri series", () => {
+    // 2026-08-22 Sat → snaps to Mon 08-24; 2026-09-20 Sun → snaps to Fri 09-18
+    const intent = resolvePmScheduleIntent({
+      managerPersonId: "pm-1",
+      startDate: "2026-08-22",
+      endDate: "2026-09-20",
+      datesChanged: false,
+      pmDailyHours: 2,
+      existing: [
+        assignment({
+          id: "pm-hours",
+          hours_per_day: 2,
+          recurrence: "weekly",
+          start_date: "2026-08-24",
+          end_date: "2026-08-28",
+          recurrence_end_date: "2026-09-18",
+        }),
+      ],
+    });
+    expect(intent).toEqual({ kind: "none" });
+  });
+
+  it("does not overwrite when series matches leave-snapped bounds", () => {
+    // Leave on start Monday → snap start to Tue 08-25; series already starts Tue
+    const intent = resolvePmScheduleIntent({
+      managerPersonId: "pm-1",
+      startDate: "2026-08-24",
+      endDate: "2026-09-18",
+      datesChanged: false,
+      pmDailyHours: 2,
+      leaveDates: ["2026-08-24"],
+      existing: [
+        assignment({
+          id: "pm-hours",
+          hours_per_day: 2,
+          recurrence: "weekly",
+          start_date: "2026-08-25",
+          end_date: "2026-08-28",
+          recurrence_end_date: "2026-09-18",
+        }),
+      ],
+    });
+    expect(intent).toEqual({ kind: "none" });
+  });
+});

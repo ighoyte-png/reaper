@@ -39,8 +39,14 @@ export async function applyProjectManagerScheduleTime(args: {
   managerPerson?: Pick<Person, "holiday_calendar_id"> | null;
   holidayCalendarDays?: HolidayCalendarDay[];
   newId: (prefix: string) => string;
-  upsertAssignment: (a: Assignment) => void;
-  deleteAssignment: (id: string) => void;
+  /**
+   * Preferred persist path: one awaited ordered replace (deletes then upserts).
+   * Callers should pass the store `replaceAssignments` API.
+   */
+  replaceAssignments: (args: {
+    deleteIds: string[];
+    upserts: Assignment[];
+  }) => Promise<void>;
   ensureScheduleRange?: (
     startKey: string,
     endKey: string,
@@ -141,13 +147,14 @@ export async function applyProjectManagerScheduleTime(args: {
   }
 
   // Persist only the final punched set — never write the unpunched weekly.
-  for (const a of replaceable) {
-    if (protectedIds.has(a.id)) continue;
-    args.deleteAssignment(a.id);
-  }
-  for (const row of finalRows) {
-    args.upsertAssignment(row);
-  }
+  // Await ordered replace so refresh cannot land after deletes and before upserts.
+  const deleteIds = replaceable
+    .filter((a) => !protectedIds.has(a.id))
+    .map((a) => a.id);
+  await args.replaceAssignments({
+    deleteIds,
+    upserts: finalRows,
+  });
 
   return {
     created: true,

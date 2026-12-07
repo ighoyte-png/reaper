@@ -159,8 +159,7 @@ function ProjectsPageContent() {
     upsertProject,
     setProjectMembers,
     applyProjectTemplate,
-    upsertAssignment,
-    deleteAssignment,
+    replaceAssignments,
     ensureScheduleRange,
     clearProjectSandboxTrackedData,
     newId,
@@ -439,8 +438,7 @@ function ProjectsPageContent() {
         state.people.find((p) => p.id === project.manager_person_id) ?? null,
       holidayCalendarDays: state.holiday_calendar_days,
       newId,
-      upsertAssignment,
-      deleteAssignment,
+      replaceAssignments,
       ensureScheduleRange,
     });
     if (!result.created && result.reason) {

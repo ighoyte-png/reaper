@@ -789,6 +789,16 @@ interface DataContextValue {
     },
   ) => void;
   deleteAssignment: (id: string) => void;
+  /**
+   * Optimistic local replace, then awaited remote deletes followed by upserts
+   * (ordered). Used by PM Daily Hours apply so refresh cannot land mid-race.
+   */
+  replaceAssignments: (args: {
+    deleteIds: string[];
+    upserts: Array<
+      Omit<Assignment, "organization_id"> & { organization_id?: string }
+    >;
+  }) => Promise<void>;
   /** Replace which tasks are bound to a calendar assignment. */
   setAssignmentBoundTasks: (
     assignmentId: string,
@@ -4943,6 +4953,120 @@ export function DataProvider({ children }: { children: ReactNode }) {
           noteLocalWrite("assignments", id);
           noteLocalWrite("assignment_bound_tasks", id);
           runRemoteSoft(() => deleteAssignmentRow(supabaseRef.current!, id));
+        }
+      },
+      replaceAssignments: async ({ deleteIds, upserts }) => {
+        const now = new Date().toISOString();
+        const actorId = profile?.id ?? null;
+        const deleteSet = new Set(deleteIds);
+        const stampedUpserts = upserts.map((assignment) => {
+          const existing = state.assignments.find((a) => a.id === assignment.id);
+          return {
+            ...withOrg(assignment),
+            recurrence: assignment.recurrence ?? "none",
+            recurrence_exceptions: assignment.recurrence_exceptions ?? [],
+            created_at:
+              assignment.created_at || existing?.created_at || now,
+            edited_at: now,
+            edited_by_profile_id: actorId,
+          } as Assignment;
+        });
+        const rowsToUpsert = stampedUpserts.filter((a) => !deleteSet.has(a.id));
+        const mentionByAssignment = new Map<
+          string,
+          { next: string[]; newly: string[] }
+        >();
+        for (const row of rowsToUpsert) {
+          const existing = state.assignments.find((a) => a.id === row.id);
+          const prevMentionIds = extractMentionPersonIds(existing?.notes ?? "");
+          const nextMentionIds = extractMentionPersonIds(row.notes ?? "");
+          const newlyMentioned = newlyMentionedPersonIds(
+            prevMentionIds,
+            nextMentionIds,
+            myPerson?.id,
+          );
+          mentionByAssignment.set(row.id, {
+            next: nextMentionIds,
+            newly: newlyMentioned,
+          });
+        }
+
+        patch((prev) => {
+          let assignments = prev.assignments.filter((a) => !deleteSet.has(a.id));
+          for (const row of rowsToUpsert) {
+            const idx = assignments.findIndex((a) => a.id === row.id);
+            if (idx >= 0) assignments[idx] = row;
+            else assignments.push(row);
+          }
+          let unread_mentions = prev.unread_mentions.filter(
+            (r) => !r.assignment_id || !deleteSet.has(r.assignment_id),
+          );
+          for (const row of rowsToUpsert) {
+            const mentions = mentionByAssignment.get(row.id);
+            if (!mentions) continue;
+            unread_mentions = unread_mentions.filter(
+              (r) =>
+                r.assignment_id !== row.id ||
+                mentions.next.includes(r.person_id),
+            );
+            for (const person_id of mentions.newly) {
+              if (
+                unread_mentions.some(
+                  (r) =>
+                    r.assignment_id === row.id && r.person_id === person_id,
+                )
+              ) {
+                continue;
+              }
+              unread_mentions = [
+                ...unread_mentions,
+                {
+                  comment_id: null,
+                  task_id: null,
+                  assignment_id: row.id,
+                  person_id,
+                  read_at: null,
+                  created_at: now,
+                },
+              ];
+            }
+          }
+          return {
+            ...prev,
+            assignments,
+            assignment_bound_tasks: prev.assignment_bound_tasks.filter(
+              (r) => !deleteSet.has(r.assignment_id),
+            ),
+            unread_mentions,
+          };
+        });
+
+        if (mode === "supabase" && supabaseRef.current) {
+          const client = supabaseRef.current;
+          const idsToDelete = [...deleteSet];
+          for (const id of idsToDelete) {
+            noteLocalWrite("assignments", id);
+            noteLocalWrite("assignment_bound_tasks", id);
+          }
+          for (const a of rowsToUpsert) {
+            noteLocalWrite("assignments", a.id);
+            noteLocalWrite("mention_unreads", `assignment:${a.id}`);
+          }
+          await runRemote(async () => {
+            for (const id of idsToDelete) {
+              await deleteAssignmentRow(client, id);
+            }
+            for (const a of rowsToUpsert) {
+              await upsertAssignmentRow(client, a);
+              const mentions = mentionByAssignment.get(a.id);
+              await syncAssignmentNoteMentionUnreads(client, {
+                assignment_id: a.id,
+                organization_id: a.organization_id,
+                person_ids: mentions?.next ?? [],
+                newly_person_ids: mentions?.newly ?? [],
+              });
+            }
+          });
         }
       },
       setAssignmentBoundTasks: async (assignmentId, taskIds) => {

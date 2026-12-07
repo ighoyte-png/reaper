@@ -329,6 +329,11 @@ export function resolvePmScheduleIntent(args: {
   existing: Assignment[];
   datesChanged: boolean;
   boundTasks?: Pick<AssignmentBoundTask, "assignment_id">[];
+  /**
+   * Optional full-day leave/holiday dates for snap parity with apply.
+   * Defaults to weekends-only snap so Sat/Sun project bounds do not false-stale.
+   */
+  leaveDates?: Iterable<string>;
 }): PmScheduleIntent {
   const {
     pmDailyHours,
@@ -347,8 +352,17 @@ export function resolvePmScheduleIntent(args: {
   const hasHours =
     pmDailyHours != null && Number.isFinite(pmDailyHours) && pmDailyHours > 0;
 
+  function snappedBounds(
+    start: string,
+    end: string,
+  ): { start: string; end: string } | null {
+    return snapPmTimelineToScheduleDays(start, end, args.leaveDates ?? []);
+  }
+
   if (hasHours) {
     if (!startDate || !endDate) return { kind: "need_dates" };
+    const snapped = snappedBounds(startDate, endDate);
+    if (!snapped) return { kind: "need_dates" };
     if (replaceable.length > 0) {
       const winner = pickPmAssignmentWinner(replaceable);
       const existingHours = winner
@@ -359,8 +373,8 @@ export function resolvePmScheduleIntent(args: {
         existingHours == null || existingHours !== nextHours;
       const seriesStale = pmSeriesOutOfSyncWithTimeline(
         replaceable,
-        startDate,
-        endDate,
+        snapped.start,
+        snapped.end,
       );
       if (hoursChanged || datesChanged || seriesStale) {
         return { kind: "overwrite", hours: pmDailyHours };
@@ -371,12 +385,14 @@ export function resolvePmScheduleIntent(args: {
   }
 
   if (replaceable.length > 0 && startDate && endDate) {
+    const snapped = snappedBounds(startDate, endDate);
+    if (!snapped) return { kind: "none" };
     const winner = pickPmAssignmentWinner(replaceable);
     if (!winner) return { kind: "none" };
     const seriesStale = pmSeriesOutOfSyncWithTimeline(
       replaceable,
-      startDate,
-      endDate,
+      snapped.start,
+      snapped.end,
     );
     if (datesChanged || seriesStale) {
       return { kind: "align", hours: winner.hours_per_day };

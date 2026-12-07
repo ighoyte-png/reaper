@@ -192,8 +192,7 @@ function ClientsPageContent() {
     upsertProject,
     setProjectMembers,
     applyProjectTemplate,
-    upsertAssignment,
-    deleteAssignment,
+    replaceAssignments,
     ensureScheduleRange,
     newId,
     isPublicShare,
@@ -362,8 +361,7 @@ function ClientsPageContent() {
         state.people.find((p) => p.id === project.manager_person_id) ?? null,
       holidayCalendarDays: state.holiday_calendar_days,
       newId,
-      upsertAssignment,
-      deleteAssignment,
+      replaceAssignments,
       ensureScheduleRange,
     });
     if (!result.created && result.reason) {
