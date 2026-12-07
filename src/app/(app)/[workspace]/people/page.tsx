@@ -73,6 +73,7 @@ const emptyPerson = (
   department: "",
   office: "",
   capacity_hours_week: 40,
+  work_weekdays: [1, 2, 3, 4, 5],
   cost_rate: Number.isFinite(costRate) ? costRate : 0,
   timezone: "America/Los_Angeles",
   holiday_calendar_id: null,

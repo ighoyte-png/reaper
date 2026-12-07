@@ -6,6 +6,10 @@ import {
   occurrenceCoversDay,
   type AssignmentOccurrence,
 } from "@/lib/domain/recurrence";
+import {
+  isPersonWorkWeekday,
+  workWeekdayCount,
+} from "@/lib/domain/work-weekdays";
 import { isWeekend, parseISO } from "date-fns";
 
 /** Resolve project end dates when expanding weekly series (matches Schedule). */
@@ -22,7 +26,8 @@ export function projectEndLookupFromProjects(
 
 export function dailyCapacityHours(person: Person): number {
   if (person.hide_from_schedule && person.hide_from_utilization) return 0;
-  return person.capacity_hours_week / 5;
+  const days = workWeekdayCount(person);
+  return person.capacity_hours_week / days;
 }
 
 export function isOnLeave(
@@ -55,8 +60,10 @@ export function personBookedHoursOnDay(
   leaveDays: LeaveDay[],
   includeTentative = true,
   projectEndById: ProjectEndLookup | null = null,
+  person?: Pick<Person, "work_weekdays"> | null,
 ): number {
   if (isWeekend(parseISO(dateKey))) return 0;
+  if (person && !isPersonWorkWeekday(person, dateKey)) return 0;
   if (isOnFullDayLeave(personId, dateKey, leaveDays)) return 0;
 
   const leave = isOnLeave(personId, dateKey, leaveDays);
@@ -223,6 +230,7 @@ export function personLeaveHoursInRange(
   const perDay = dailyCapacityHours(person);
   const days = workingDaysBetween(startKey, endKey);
   return days.reduce((sum, day) => {
+    if (!isPersonWorkWeekday(person, day)) return sum;
     const leave = isOnLeave(person.id, day, leaveDays);
     if (!leave) return sum;
     if (isFullDayLeave(leave)) return sum + perDay;
@@ -239,6 +247,7 @@ export function availableHoursInRange(
   const days = workingDaysBetween(startKey, endKey);
   const perDay = dailyCapacityHours(person);
   return days.reduce((sum, day) => {
+    if (!isPersonWorkWeekday(person, day)) return sum;
     if (isOnFullDayLeave(person.id, day, leaveDays)) return sum;
     return sum + perDay;
   }, 0);

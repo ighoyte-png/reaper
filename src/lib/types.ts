@@ -371,6 +371,11 @@ export interface Person {
   department: string;
   office: string;
   capacity_hours_week: number;
+  /**
+   * Permanent Mon–Fri work days (ISO 1=Mon … 5=Fri). Unselected weekdays are
+   * schedule-unavailable capacity, not Time Off leave rows.
+   */
+  work_weekdays: number[];
   /** Internal labor cost rate ($/hr). Bill rates live on projects. */
   cost_rate: number;
   timezone: string;

@@ -1,4 +1,4 @@
-import type { Assignment, LeaveDay } from "@/lib/types";
+import type { Assignment, LeaveDay, Person } from "@/lib/types";
 import { workingDaysBetween } from "@/lib/domain/dates";
 import { isOnFullDayLeave } from "@/lib/domain/capacity";
 import {
@@ -7,31 +7,54 @@ import {
   occurrenceCoversDay,
 } from "@/lib/domain/recurrence";
 import { punchAssignmentOnDate } from "@/lib/domain/leave-override";
+import { isPersonWorkWeekday } from "@/lib/domain/work-weekdays";
 
 export type ClampResizeResult = { value: string; leaveTrimmed: boolean };
 
-function mergeFullDayLeaveIntoOccupied(
+type WorkWeekdayPerson = Pick<Person, "work_weekdays"> | null | undefined;
+
+function isUnavailableDay(
+  personId: string,
+  day: string,
+  leaveDays?: LeaveDay[],
+  person?: WorkWeekdayPerson,
+): boolean {
+  if (person && !isPersonWorkWeekday(person, day)) return true;
+  if (leaveDays?.length && isOnFullDayLeave(personId, day, leaveDays)) {
+    return true;
+  }
+  return false;
+}
+
+function mergeUnavailableIntoOccupied(
   personId: string,
   rangeStart: string,
   rangeEnd: string,
   occupied: Set<string>,
   leaveDays?: LeaveDay[],
+  person?: WorkWeekdayPerson,
 ): void {
-  if (!leaveDays?.length) return;
+  if (!leaveDays?.length && !person) return;
   for (const day of workingDaysBetween(rangeStart, rangeEnd)) {
-    if (isOnFullDayLeave(personId, day, leaveDays)) occupied.add(day);
+    if (isUnavailableDay(personId, day, leaveDays, person)) occupied.add(day);
   }
 }
 
-function leaveBlockedBetween(
+function unavailableBlockedBetween(
   personId: string,
   fromExclusive: string,
   toInclusive: string,
   leaveDays?: LeaveDay[],
+  person?: WorkWeekdayPerson,
 ): boolean {
-  if (!leaveDays?.length || toInclusive <= fromExclusive) return false;
+  if ((!leaveDays?.length && !person) || toInclusive <= fromExclusive) {
+    return false;
+  }
   for (const day of workingDaysBetween(fromExclusive, toInclusive)) {
-    if (day > fromExclusive && isOnFullDayLeave(personId, day, leaveDays)) {
+    if (
+      day > fromExclusive &&
+      isUnavailableDay(personId, day, leaveDays, person)
+    ) {
       return true;
     }
   }
@@ -107,6 +130,7 @@ export function clipRangeToFreeDays(
   assignments: Assignment[],
   excludeAssignmentId?: string | null,
   leaveDays?: LeaveDay[],
+  person?: WorkWeekdayPerson,
 ): { start: string; end: string; leaveTrimmed: boolean } | null {
   const lo = rangeStart <= rangeEnd ? rangeStart : rangeEnd;
   const hi = rangeStart <= rangeEnd ? rangeEnd : rangeStart;
@@ -121,7 +145,7 @@ export function clipRangeToFreeDays(
     assignments,
     excludeAssignmentId,
   );
-  mergeFullDayLeaveIntoOccupied(personId, lo, hi, occupied, leaveDays);
+  mergeUnavailableIntoOccupied(personId, lo, hi, occupied, leaveDays, person);
   if (occupied.has(originDay) || !days.includes(originDay)) return null;
 
   const originIndex = days.indexOf(originDay);
@@ -134,8 +158,8 @@ export function clipRangeToFreeDays(
   const start = days[startIdx];
   const end = days[endIdx];
   const leaveTrimmed =
-    leaveBlockedBetween(personId, end, hi, leaveDays) ||
-    leaveBlockedBetween(personId, lo, start, leaveDays);
+    unavailableBlockedBetween(personId, end, hi, leaveDays, person) ||
+    unavailableBlockedBetween(personId, lo, start, leaveDays, person);
   return { start, end, leaveTrimmed };
 }
 
@@ -151,6 +175,7 @@ export function clampResizeEnd(
   assignments: Assignment[],
   excludeAssignmentId: string,
   leaveDays?: LeaveDay[],
+  person?: WorkWeekdayPerson,
 ): ClampResizeResult {
   if (desiredEnd < start) {
     return { value: start, leaveTrimmed: false };
@@ -163,12 +188,13 @@ export function clampResizeEnd(
     assignments,
     excludeAssignmentId,
   );
-  mergeFullDayLeaveIntoOccupied(
+  mergeUnavailableIntoOccupied(
     personId,
     start,
     desiredEnd,
     occupied,
     leaveDays,
+    person,
   );
   const days = workingDaysBetween(start, desiredEnd);
   let end = start;
@@ -182,7 +208,13 @@ export function clampResizeEnd(
   }
   return {
     value: end,
-    leaveTrimmed: leaveBlockedBetween(personId, end, desiredEnd, leaveDays),
+    leaveTrimmed: unavailableBlockedBetween(
+      personId,
+      end,
+      desiredEnd,
+      leaveDays,
+      person,
+    ),
   };
 }
 
@@ -197,6 +229,7 @@ export function clampResizeStart(
   assignments: Assignment[],
   excludeAssignmentId: string,
   leaveDays?: LeaveDay[],
+  person?: WorkWeekdayPerson,
 ): ClampResizeResult {
   if (desiredStart > end) {
     return { value: end, leaveTrimmed: false };
@@ -209,12 +242,13 @@ export function clampResizeStart(
     assignments,
     excludeAssignmentId,
   );
-  mergeFullDayLeaveIntoOccupied(
+  mergeUnavailableIntoOccupied(
     personId,
     desiredStart,
     end,
     occupied,
     leaveDays,
+    person,
   );
   const days = workingDaysBetween(desiredStart, end);
   let start = end;
@@ -229,7 +263,13 @@ export function clampResizeStart(
   }
   return {
     value: start,
-    leaveTrimmed: leaveBlockedBetween(personId, desiredStart, start, leaveDays),
+    leaveTrimmed: unavailableBlockedBetween(
+      personId,
+      desiredStart,
+      start,
+      leaveDays,
+      person,
+    ),
   };
 }
 

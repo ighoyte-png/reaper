@@ -25,6 +25,7 @@ function person(partial: Partial<Person> = {}): Person {
     department: "",
     office: "",
     capacity_hours_week: 40,
+    work_weekdays: [1, 2, 3, 4, 5],
     cost_rate: 100,
     timezone: "UTC",
     holiday_calendar_id: null,

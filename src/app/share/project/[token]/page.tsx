@@ -154,6 +154,7 @@ function portalChartPeople(stubs: PortalHoursRetainer["people"]): Person[] {
     department: "",
     office: "",
     capacity_hours_week: 40,
+    work_weekdays: [1, 2, 3, 4, 5],
     cost_rate: 0,
     timezone: "",
     holiday_calendar_id: null,

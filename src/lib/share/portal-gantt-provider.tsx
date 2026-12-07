@@ -123,6 +123,7 @@ export function portalPayloadToDemoState(
             department: "",
             office: "",
             capacity_hours_week: 0,
+            work_weekdays: [1, 2, 3, 4, 5],
             cost_rate: 0,
             timezone: "UTC",
             holiday_calendar_id: PORTAL_HOLIDAY_CALENDAR_ID,

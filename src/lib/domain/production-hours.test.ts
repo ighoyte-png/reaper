@@ -53,6 +53,7 @@ function makePerson(partial: Partial<Person> & Pick<Person, "id">): Person {
     department: "",
     office: "",
     capacity_hours_week: 40,
+    work_weekdays: [1, 2, 3, 4, 5],
     cost_rate: 75,
     timezone: "UTC",
     holiday_calendar_id: null,

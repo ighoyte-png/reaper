@@ -10,6 +10,11 @@ import { podsManagedBy, sortPods } from "@/lib/domain/pods";
 import type { CurrencyCode, HolidayCalendar, Person, Pod, Profile, Role } from "@/lib/types";
 import { convertAmount } from "@/lib/domain/currency";
 import { CurrencyToggle } from "@/components/ui/currency-chip";
+import {
+  normalizeWorkWeekdays,
+  toggleWorkWeekday,
+  WORK_WEEKDAY_OPTIONS,
+} from "@/lib/domain/work-weekdays";
 
 const BASE_TABS = [
   { id: "details", label: "Details" },
@@ -370,6 +375,50 @@ export function PersonForm({
                   </div>
                 </Field>
               </div>
+              <Field label="Work days">
+                <div
+                  className="inline-flex rounded-md border border-[var(--border)] p-0.5"
+                  role="group"
+                  aria-label="Work days"
+                >
+                  {WORK_WEEKDAY_OPTIONS.map((day) => {
+                    const selected = normalizeWorkWeekdays(
+                      person.work_weekdays,
+                    ).includes(day.value);
+                    return (
+                      <button
+                        key={day.value}
+                        type="button"
+                        className={cn(
+                          "cursor-pointer rounded px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide",
+                          selected
+                            ? "bg-[var(--accent)]/15 text-[var(--accent)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text)]",
+                        )}
+                        aria-pressed={selected}
+                        disabled={
+                          person.hide_from_schedule &&
+                          person.hide_from_utilization
+                        }
+                        onClick={() =>
+                          onChange({
+                            ...person,
+                            work_weekdays: toggleWorkWeekday(
+                              person.work_weekdays,
+                              day.value,
+                            ),
+                          })
+                        }
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  Permanent weekly availability on the Schedule; not Time Off.
+                </p>
+              </Field>
               <p className="text-xs text-[var(--text-muted)]">
                 Bill rates are set on projects (hourly / T&amp;M) or via org
                 defaults in Admin settings.

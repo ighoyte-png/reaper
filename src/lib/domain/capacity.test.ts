@@ -1,14 +1,62 @@
 import { describe, expect, it } from "vitest";
 import {
+  availableHoursInRange,
   buildBookedHoursByPersonDay,
   capacityLevel,
+  dailyCapacityHours,
   personBookedHoursInRange,
   projectEndLookupFromProjects,
   sumBookedHoursFromDayMap,
   utilizationPct,
 } from "@/lib/domain/capacity";
 import { expandAssignmentsInRange } from "@/lib/domain/recurrence";
-import type { Assignment } from "@/lib/types";
+import type { Assignment, Person } from "@/lib/types";
+
+function personFixture(partial: Partial<Person> = {}): Person {
+  return {
+    id: "p1",
+    organization_id: "org",
+    profile_id: null,
+    name: "Pat",
+    email: "",
+    role_title: "",
+    department: "",
+    office: "",
+    capacity_hours_week: 40,
+    work_weekdays: [1, 2, 3, 4, 5],
+    cost_rate: 0,
+    timezone: "UTC",
+    holiday_calendar_id: null,
+    avatar_url: null,
+    avatar_attachment_id: null,
+    hide_from_schedule: false,
+    hide_from_utilization: false,
+    is_contractor: false,
+    avatar_color: null,
+    deleted_at: null,
+    ...partial,
+  };
+}
+
+describe("work weekdays capacity", () => {
+  it("divides weekly capacity by selected work days", () => {
+    expect(dailyCapacityHours(personFixture())).toBe(8);
+    expect(
+      dailyCapacityHours(personFixture({ work_weekdays: [1, 2, 3, 4] })),
+    ).toBe(10);
+  });
+
+  it("counts available hours only on selected weekdays", () => {
+    // Mon–Fri week; person works Tue–Thu only → 3 × 10 = 30
+    const person = personFixture({
+      capacity_hours_week: 30,
+      work_weekdays: [2, 3, 4],
+    });
+    expect(
+      availableHoursInRange(person, "2026-03-16", "2026-03-20", []),
+    ).toBe(30);
+  });
+});
 
 describe("capacityLevel", () => {
   const thresholds = {

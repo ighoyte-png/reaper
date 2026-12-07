@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createDemoSeed } from "@/lib/demo/seed";
 import { parseAssetKind } from "@/lib/domain/milestones";
 import { orderTasksParentsFirst } from "@/lib/domain/tasks";
+import { normalizeWorkWeekdays } from "@/lib/domain/work-weekdays";
 import { resolveAvatarUrl } from "@/lib/supabase/avatar";
 import { isR2Configured } from "@/lib/storage";
 import { avatarContentPath } from "@/lib/storage/avatar-url";
@@ -408,6 +409,7 @@ function mapPerson(row: Record<string, unknown>): Person {
     department: String(row.department ?? ""),
     office: String(row.office ?? ""),
     capacity_hours_week: num(row.capacity_hours_week, 40),
+    work_weekdays: normalizeWorkWeekdays(row.work_weekdays),
     cost_rate: num(row.cost_rate),
     timezone: String(row.timezone ?? "UTC"),
     holiday_calendar_id: row.holiday_calendar_id
@@ -927,7 +929,7 @@ const SHARE_CLIENT_COLS: string =
 const SHARE_PROJECT_COLS: string =
   "id, organization_id, client_id, name, slug, status, priority, color, start_date, end_date, budget_hours, budget_amount, budget_mode, bill_rate, budget_monthly_reset, assignment_time_reporting, manager_person_id, share_enabled, share_token, hide_from_public_share, sandbox_mode, currency";
 const SHARE_PERSON_COLS: string =
-  "id, organization_id, profile_id, name, email, role_title, department, office, capacity_hours_week, cost_rate, timezone, holiday_calendar_id, avatar_url, avatar_attachment_id, hide_from_schedule, hide_from_utilization, is_contractor, avatar_color, deleted_at, currency";
+  "id, organization_id, profile_id, name, email, role_title, department, office, capacity_hours_week, work_weekdays, cost_rate, timezone, holiday_calendar_id, avatar_url, avatar_attachment_id, hide_from_schedule, hide_from_utilization, is_contractor, avatar_color, deleted_at, currency";
 const SHARE_MEMBER_COLS: string =
   "project_id, person_id, organization_id, contractor_mode, contractor_fixed_fee, contractor_hours";
 const SHARE_EXPENSE_COLS: string =
@@ -3487,6 +3489,7 @@ export async function upsertPersonRow(
     department: person.department,
     office: person.office,
     capacity_hours_week: person.capacity_hours_week,
+    work_weekdays: normalizeWorkWeekdays(person.work_weekdays),
     cost_rate: person.cost_rate,
     timezone: person.timezone,
     holiday_calendar_id: person.holiday_calendar_id,
@@ -3529,6 +3532,9 @@ export async function upsertPersonRow(
     ) ||
     (error.code === "PGRST204" &&
       /(is_contractor|hide_from_utilization)/i.test(error.message));
+  const missingWorkWeekdaysCol =
+    /Could not find the 'work_weekdays' column/i.test(error.message) ||
+    (error.code === "PGRST204" && /work_weekdays/i.test(error.message));
 
   if (
     missingEmailCol ||
@@ -3536,7 +3542,8 @@ export async function upsertPersonRow(
     missingAvatarCol ||
     missingHideCol ||
     missingColorCol ||
-    missingContractorCols
+    missingContractorCols ||
+    missingWorkWeekdaysCol
   ) {
     const {
       email: _e,
@@ -3546,6 +3553,7 @@ export async function upsertPersonRow(
       hide_from_utilization: _hu,
       is_contractor: _ic,
       avatar_color: _ac,
+      work_weekdays: _ww,
       ...rest
     } = payload;
     const retryPayload = {
@@ -3565,6 +3573,9 @@ export async function upsertPersonRow(
             is_contractor: payload.is_contractor,
           }),
       ...(missingColorCol ? {} : { avatar_color: payload.avatar_color }),
+      ...(missingWorkWeekdaysCol
+        ? {}
+        : { work_weekdays: payload.work_weekdays }),
     };
     const retry = await supabase.from("people").upsert(retryPayload);
     if (retry.error) throw retry.error;
@@ -5185,6 +5196,7 @@ export async function seedDemoWorkspace(
     department: p.department,
     office: p.office,
     capacity_hours_week: p.capacity_hours_week,
+    work_weekdays: normalizeWorkWeekdays(p.work_weekdays),
     cost_rate: p.cost_rate,
     timezone: p.timezone,
     holiday_calendar_id: p.holiday_calendar_id

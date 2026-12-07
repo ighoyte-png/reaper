@@ -201,6 +201,7 @@ import { clearViewAsStorage } from "@/lib/view-as-storage";
 import { applyFullDayLeaveOverride, applyFullDayLeaveOverrideForDates } from "@/lib/domain/leave-override";
 import { isAlwaysFullDayKind, isFullDayLeave, normalizeLeaveKind } from "@/lib/domain/leave";
 import { personAvatarColor } from "@/lib/domain/people";
+import { normalizeWorkWeekdays } from "@/lib/domain/work-weekdays";
 import {
   buildDemoNotificationRows,
   emitNotificationClient,
@@ -309,6 +310,7 @@ function loadDemoState(): DemoState {
         ),
         is_contractor: Boolean((p as Person).is_contractor),
         deleted_at: (p as Person).deleted_at ?? null,
+        work_weekdays: normalizeWorkWeekdays((p as Person).work_weekdays),
         currency:
           p.currency === "usd" || p.currency === "cad" ? p.currency : null,
       })),
@@ -4354,7 +4356,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
       },
       upsertPerson: async (person) => {
-        const row = withOrg(person) as Person;
+        const row = {
+          ...withOrg(person),
+          work_weekdays: normalizeWorkWeekdays(person.work_weekdays),
+        } as Person;
         const prevPerson = state.people.find((p) => p.id === row.id);
         const from =
           prevPerson?.currency === "cad" || prevPerson?.currency === "usd"

@@ -111,6 +111,10 @@ import {
 } from "@/lib/domain/leave-override";
 import { fullDayLeaveDatesInRange } from "@/lib/domain/project-manager-schedule";
 import {
+  isPersonWorkWeekday,
+  nonWorkWeekdayDatesInRange,
+} from "@/lib/domain/work-weekdays";
+import {
   assignmentPlacementConflicts,
   clampResizeEnd,
   clampResizeStart,
@@ -2438,11 +2442,20 @@ export function ScheduleGrid() {
           hours_per_day: leave.hours_per_day,
         }),
     );
-    if (leaveDates.length === 0) return false;
+    const person = state.people.find((p) => p.id === personId) ?? null;
+    const nonWorkDates = nonWorkWeekdayDatesInRange(
+      person,
+      rangeStart,
+      rangeEnd,
+    );
+    const blockedDates = [
+      ...new Set([...leaveDates, ...nonWorkDates]),
+    ].sort();
+    if (blockedDates.length === 0) return false;
     const { upserts, deletes } = applyFullDayLeaveOverrideForDates(
       rows,
       personId,
-      leaveDates,
+      blockedDates,
       newId,
     );
     if (deletes.length === 0 && upserts.length === 0) return false;
@@ -3257,6 +3270,9 @@ export function ScheduleGrid() {
       startDate,
       endDate,
       forClip,
+      null,
+      state.leave_days,
+      state.people.find((p) => p.id === personId) ?? null,
     );
     if (!clipped) {
       push("That day is already booked", "warning");
@@ -3558,6 +3574,8 @@ export function ScheduleGrid() {
         row.end_date,
         state.assignments,
         row.id,
+        state.leave_days,
+        state.people.find((p) => p.id === row.person_id) ?? null,
       );
       if (!clipped) {
         push("That range overlaps another block on this project", "warning");
@@ -4784,23 +4802,35 @@ export function ScheduleGrid() {
                           )
                         : null;
 
-                    const projectLeaveFills =
-                      zoom === "day"
-                        ? []
-                        : columns
-                            .filter(
-                              (col) =>
-                                availableHoursInRange(
-                                  person,
-                                  col.startKey,
-                                  col.endKey,
-                                  state.leave_days,
-                                ) <= 0,
-                            )
-                            .map((col) => ({
-                              start: col.startKey,
-                              end: col.endKey,
-                            }));
+                    const projectLeaveFills = columns
+                      .filter((col) => {
+                        if (
+                          availableHoursInRange(
+                            person,
+                            col.startKey,
+                            col.endKey,
+                            state.leave_days,
+                          ) > 0
+                        ) {
+                          return false;
+                        }
+                        // Day view: leave blocks own full-day leave wash;
+                        // only wash permanent non-work weekdays here.
+                        if (zoom === "day") {
+                          return (
+                            !isOnFullDayLeave(
+                              person.id,
+                              col.startKey,
+                              state.leave_days,
+                            ) && !isPersonWorkWeekday(person, col.startKey)
+                          );
+                        }
+                        return true;
+                      })
+                      .map((col) => ({
+                        start: col.startKey,
+                        end: col.endKey,
+                      }));
 
                     function leaveBlockEditors(
                       block: LeaveBlock,
@@ -5281,6 +5311,9 @@ export function ScheduleGrid() {
                                   rawStart,
                                   rawEnd,
                                   state.assignments,
+                                  null,
+                                  state.leave_days,
+                                  person,
                                 );
                                 if (clipped) {
                                   setDraft({
@@ -5331,6 +5364,7 @@ export function ScheduleGrid() {
                                     checkAssignments,
                                     "__weekly_preview__",
                                     state.leave_days,
+                                    person,
                                   );
                                   const end = endResult.value;
                                   if (endResult.leaveTrimmed) {
@@ -5371,6 +5405,7 @@ export function ScheduleGrid() {
                                     checkAssignments,
                                     "__weekly_preview__",
                                     state.leave_days,
+                                    person,
                                   );
                                   const start = startResult.value;
                                   if (startResult.leaveTrimmed) {
@@ -5445,6 +5480,7 @@ export function ScheduleGrid() {
                                   placementAssignments,
                                   snap.id,
                                   state.leave_days,
+                                  person,
                                 );
                                 const end = endResult.value;
                                 if (endResult.leaveTrimmed) {
@@ -5482,6 +5518,7 @@ export function ScheduleGrid() {
                                   placementAssignments,
                                   snap.id,
                                   state.leave_days,
+                                  person,
                                 );
                                 const start = startResult.value;
                                 if (startResult.leaveTrimmed) {
@@ -5522,11 +5559,12 @@ export function ScheduleGrid() {
                               if (e.button !== 0) return;
                               // Week/month columns are informational — paint only in day view.
                               if (!canManage || zoom !== "day") return;
-                              const leaveBlocked = !!isOnFullDayLeave(
-                                person.id,
-                                col.startKey,
-                                state.leave_days,
-                              );
+                              const leaveBlocked =
+                                !!isOnFullDayLeave(
+                                  person.id,
+                                  col.startKey,
+                                  state.leave_days,
+                                ) || !isPersonWorkWeekday(person, col.startKey);
                               if (leaveBlocked) return;
                               const occupied = occupiedDaysForRow(
                                 person.id,
@@ -5564,11 +5602,12 @@ export function ScheduleGrid() {
                                 return;
                               }
                               if (!canManage || zoom !== "day") return;
-                              const leaveBlocked = !!isOnFullDayLeave(
-                                person.id,
-                                col.startKey,
-                                state.leave_days,
-                              );
+                              const leaveBlocked =
+                                !!isOnFullDayLeave(
+                                  person.id,
+                                  col.startKey,
+                                  state.leave_days,
+                                ) || !isPersonWorkWeekday(person, col.startKey);
                               if (leaveBlocked) return;
                               if (
                                 !(
