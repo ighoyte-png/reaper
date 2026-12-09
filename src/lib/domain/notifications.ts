@@ -110,3 +110,85 @@ export function mapNotificationRowToCard(row: NotificationRow): {
   }
   return card;
 }
+
+export type NotificationClientLookup = {
+  clients?: ReadonlyArray<{ id: string; name: string; color?: string | null }>;
+  projects?: ReadonlyArray<{
+    id: string;
+    slug?: string | null;
+    client_id?: string | null;
+  }>;
+  tasks?: ReadonlyArray<{ id: string; project_id?: string | null }>;
+  task_comments?: ReadonlyArray<{ id: string; task_id?: string | null }>;
+  bulletins?: ReadonlyArray<{ id: string; project_id?: string | null }>;
+  assignments?: ReadonlyArray<{ id: string; project_id?: string | null }>;
+  milestones?: ReadonlyArray<{ id: string; project_id?: string | null }>;
+};
+
+/**
+ * Resolve client name + color for a durable notification row from its entity
+ * reference or href (`/projects/<id-or-slug>` / `?task=<id>`).
+ */
+export function resolveNotificationClient(
+  row: Pick<NotificationRow, "entity_type" | "entity_id" | "href">,
+  lookup: NotificationClientLookup,
+): { clientName: string | null; clientColor: string | null } {
+  const projects = lookup.projects ?? [];
+  const clients = lookup.clients ?? [];
+  if (projects.length === 0 || clients.length === 0) {
+    return { clientName: null, clientColor: null };
+  }
+
+  let projectId: string | null | undefined = null;
+  const entityId = row.entity_id?.trim() || null;
+
+  if (entityId) {
+    if (row.entity_type === "task") {
+      projectId = lookup.tasks?.find((t) => t.id === entityId)?.project_id;
+    } else if (row.entity_type === "comment") {
+      const taskId = lookup.task_comments?.find(
+        (c) => c.id === entityId,
+      )?.task_id;
+      if (taskId) {
+        projectId = lookup.tasks?.find((t) => t.id === taskId)?.project_id;
+      }
+    } else if (row.entity_type === "bulletin") {
+      projectId = lookup.bulletins?.find((b) => b.id === entityId)?.project_id;
+    } else if (row.entity_type === "assignment") {
+      projectId = lookup.assignments?.find(
+        (a) => a.id === entityId,
+      )?.project_id;
+    } else if (row.entity_type === "milestone") {
+      projectId = lookup.milestones?.find((m) => m.id === entityId)?.project_id;
+    }
+  }
+
+  let project = projectId
+    ? projects.find((p) => p.id === projectId)
+    : undefined;
+
+  if (!project && row.href) {
+    const projectMatch = /\/projects\/([^/?#]+)/i.exec(row.href);
+    if (projectMatch?.[1]) {
+      const seg = decodeURIComponent(projectMatch[1]);
+      project = projects.find((p) => p.id === seg || p.slug === seg);
+    }
+    if (!project) {
+      const taskMatch = /[?&]task=([^&#]+)/i.exec(row.href);
+      if (taskMatch?.[1]) {
+        const tid = decodeURIComponent(taskMatch[1]);
+        const pid = lookup.tasks?.find((t) => t.id === tid)?.project_id;
+        if (pid) project = projects.find((p) => p.id === pid);
+      }
+    }
+  }
+
+  if (!project?.client_id) {
+    return { clientName: null, clientColor: null };
+  }
+  const client = clients.find((c) => c.id === project.client_id);
+  return {
+    clientName: client?.name ?? null,
+    clientColor: client?.color ?? null,
+  };
+}

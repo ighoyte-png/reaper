@@ -16,6 +16,7 @@ import { mentionTargetFromUnread, mentionUnreadKey } from "@/lib/mentions";
 import {
   mapNotificationRowToCard,
   notificationTag,
+  resolveNotificationClient,
   type NotificationRow,
 } from "@/lib/domain/notifications";
 import {
@@ -470,14 +471,16 @@ export function UtilityNotificationsProvider({
       const nextFeed: UtilityNotificationCard[] = feed.map((row) => {
         const built = mapNotificationRowToCard(row);
         const existing = byFeedId.get(row.id);
+        const resolvedClient = resolveNotificationClient(row, state);
         return {
           ...built,
           // New cards start invisible briefly for enter animation when not first hydrate.
           visible: existing
             ? existing.visible
             : isFirst || Boolean(built.read),
-          clientName: existing?.clientName,
-          clientColor: existing?.clientColor,
+          clientName: resolvedClient.clientName ?? existing?.clientName ?? null,
+          clientColor:
+            resolvedClient.clientColor ?? existing?.clientColor ?? null,
           mentionTarget: existing?.mentionTarget,
         };
       });
@@ -501,7 +504,9 @@ export function UtilityNotificationsProvider({
             p.subtitle === c.subtitle &&
             p.href === c.href &&
             p.kind === c.kind &&
-            p.visible === c.visible
+            p.visible === c.visible &&
+            p.clientName === c.clientName &&
+            p.clientColor === c.clientColor
           );
         })
       ) {
@@ -531,6 +536,13 @@ export function UtilityNotificationsProvider({
     profileId,
     mode,
     state.notifications,
+    state.clients,
+    state.projects,
+    state.tasks,
+    state.task_comments,
+    state.bulletins,
+    state.assignments,
+    state.milestones,
     scheduleVisible,
   ]);
 
