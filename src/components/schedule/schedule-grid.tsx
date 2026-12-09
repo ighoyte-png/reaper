@@ -4493,7 +4493,11 @@ export function ScheduleGrid() {
                           showTimelineMute: !p.showTimelineMute,
                         }))
                       }
-                      title="Project timeline: gray days outside each project's start/end"
+                      title={
+                        showProjectTimelineMute
+                          ? "Hide Project Timelines"
+                          : "Show Project Timelines"
+                      }
                       aria-label="Project timeline mute"
                       aria-pressed={showProjectTimelineMute}
                     >
@@ -4516,8 +4520,8 @@ export function ScheduleGrid() {
                       }
                       title={
                         includeTentativeInCapacity
-                          ? "Tentative time included in schedule capacity (view only — does not affect reports or budgets)"
-                          : "Include tentative time in schedule day/week capacity (view only)"
+                          ? "Hide Tentative Schedule Assignment Utilization"
+                          : "Show Tentative Schedule Assignment Utilization"
                       }
                       aria-label="Include tentative time in schedule capacity"
                       aria-pressed={includeTentativeInCapacity}
@@ -6623,9 +6627,9 @@ export function ScheduleGrid() {
                 />
                 <span>
                   <strong className="font-medium text-[var(--text)]">
-                    Tentative time:
+                    Tentative Assignment:
                   </strong>{" "}
-                  Placeholder only — does not count toward capacity,
+                  Placeholder only - does not count toward capacity,
                   utilization, or project budgets until changed to Confirmed.
                 </span>
               </div>
@@ -7977,9 +7981,9 @@ function ReadOnlyAssignmentDetails({
           />
           <span>
             <strong className="font-medium text-[var(--text)]">
-              Tentative time:
+              Tentative Assignment:
             </strong>{" "}
-            Placeholder only — does not count toward capacity, utilization, or
+            Placeholder only - does not count toward capacity, utilization, or
             project budgets until changed to Confirmed.
           </span>
         </div>
