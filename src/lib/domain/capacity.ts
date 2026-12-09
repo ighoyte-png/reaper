@@ -58,7 +58,7 @@ export function personBookedHoursOnDay(
   dateKey: string,
   assignments: Assignment[],
   leaveDays: LeaveDay[],
-  includeTentative = true,
+  includeTentative = false,
   projectEndById: ProjectEndLookup | null = null,
   person?: Pick<Person, "work_weekdays"> | null,
 ): number {
@@ -95,7 +95,7 @@ export function personBookedHoursInRange(
   endKey: string,
   assignments: Assignment[],
   leaveDays: LeaveDay[],
-  includeTentative = true,
+  includeTentative = false,
   projectEndById: ProjectEndLookup | null = null,
 ): number {
   const personAssignments = assignments.filter((a) => a.person_id === personId);
@@ -126,7 +126,7 @@ export function personBookedHoursInRange(
 export function buildBookedHoursByPersonDay(
   occurrences: AssignmentOccurrence[],
   leaveDays: LeaveDay[],
-  includeTentative = true,
+  includeTentative = false,
 ): Map<string, Map<string, number>> {
   const byPerson = new Map<string, Map<string, number>>();
 
@@ -171,7 +171,7 @@ export function projectBookedHoursByProjectInRange(
   endKey: string,
   assignments: Assignment[],
   leaveDays: LeaveDay[],
-  includeTentative = true,
+  includeTentative = false,
   personIds?: ReadonlySet<string> | null,
   projectEndById: ProjectEndLookup | null = null,
 ): Map<string, number> {

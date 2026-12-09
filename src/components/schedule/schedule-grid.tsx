@@ -11,7 +11,7 @@ import {
   subDays,
   subWeeks,
 } from "date-fns";
-import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, PanelRightClose, PanelRightOpen, Plus, Save, Scissors, StickyNote, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, CircleDashed, PanelRightClose, PanelRightOpen, Plus, Save, Scissors, StickyNote, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { BurnBar } from "@/components/ui/burn-bar";
 import { CurrencyChip } from "@/components/ui/currency-chip";
 import { ProjectColorBar } from "@/components/ui/project-color-bar";
@@ -135,6 +135,7 @@ import {
 } from "@/lib/domain/schedule-zoom";
 import { ScheduleRowHitLayer } from "@/components/schedule/schedule-row-hit-layer";
 import { useScheduleProjectTimelineMutePrefs } from "@/lib/schedule-project-timeline-mute-prefs";
+import { useScheduleTentativeCapacityPrefs } from "@/lib/schedule-tentative-capacity-prefs";
 import { cn } from "@/lib/cn";
 import { useMediaQuery, useIsPhone } from "@/lib/hooks/use-media-query";
 import {
@@ -314,6 +315,12 @@ export function ScheduleGrid() {
     timelineMuteProjectKey,
   );
   const showProjectTimelineMute = timelineMutePrefs.showTimelineMute;
+  const {
+    prefs: tentativeCapacityPrefs,
+    setPrefs: setTentativeCapacityPrefs,
+  } = useScheduleTentativeCapacityPrefs(profile?.id);
+  const includeTentativeInCapacity =
+    tentativeCapacityPrefs.includeTentativeInCapacity;
   const [halfZoom, setHalfZoom] = useState(false);
   const dayW =
     !isPhone && zoom === "day" && halfZoom
@@ -2103,8 +2110,13 @@ export function ScheduleGrid() {
   }, [assignmentsView, projectFilter, startKey, endKey, dragPreview, projectsById]);
 
   const bookedHoursByPersonDay = useMemo(
-    () => buildBookedHoursByPersonDay(occurrences, state.leave_days),
-    [occurrences, state.leave_days],
+    () =>
+      buildBookedHoursByPersonDay(
+        occurrences,
+        state.leave_days,
+        includeTentativeInCapacity,
+      ),
+    [occurrences, state.leave_days, includeTentativeInCapacity],
   );
 
   const utilByPersonId = useMemo(() => {
@@ -4491,6 +4503,31 @@ export function ScheduleGrid() {
                       type="button"
                       className={cn(
                         "inline-flex h-8 w-8 items-center justify-center rounded-md border",
+                        includeTentativeInCapacity
+                          ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+                          : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
+                      )}
+                      onClick={() =>
+                        setTentativeCapacityPrefs((p) => ({
+                          ...p,
+                          includeTentativeInCapacity:
+                            !p.includeTentativeInCapacity,
+                        }))
+                      }
+                      title={
+                        includeTentativeInCapacity
+                          ? "Tentative time included in schedule capacity (view only — does not affect reports or budgets)"
+                          : "Include tentative time in schedule day/week capacity (view only)"
+                      }
+                      aria-label="Include tentative time in schedule capacity"
+                      aria-pressed={includeTentativeInCapacity}
+                    >
+                      <CircleDashed size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={cn(
+                        "inline-flex h-8 w-8 items-center justify-center rounded-md border",
                         sliceMode
                           ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
                           : "border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]",
@@ -6574,6 +6611,25 @@ export function ScheduleGrid() {
               />
             ) : (
           <div className="space-y-3 p-4">
+            {editForm.status === "tentative" ? (
+              <div
+                role="note"
+                className="flex items-start gap-2 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] px-2.5 py-2 text-xs text-[var(--text-muted)]"
+              >
+                <CircleDashed
+                  size={14}
+                  className="mt-0.5 shrink-0 text-[var(--text-muted)]"
+                  aria-hidden
+                />
+                <span>
+                  <strong className="font-medium text-[var(--text)]">
+                    Tentative time:
+                  </strong>{" "}
+                  Placeholder only — does not count toward capacity,
+                  utilization, or project budgets until changed to Confirmed.
+                </span>
+              </div>
+            ) : null}
             <Field label="Project">
               <Select
                 searchable
@@ -7763,7 +7819,7 @@ function MemberTodaySummary({
       todayKey,
       assignments,
       leaveDays,
-      true,
+      false,
       (projectId) => projectsById.get(projectId)?.end_date,
     );
     const capacity = dailyCapacityHours(myPerson);
@@ -7909,6 +7965,25 @@ function ReadOnlyAssignmentDetails({
 }) {
   return (
     <div className="space-y-4 p-4 text-sm">
+      {assignment.status === "tentative" ? (
+        <div
+          role="note"
+          className="flex items-start gap-2 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] px-2.5 py-2 text-xs text-[var(--text-muted)]"
+        >
+          <CircleDashed
+            size={14}
+            className="mt-0.5 shrink-0 text-[var(--text-muted)]"
+            aria-hidden
+          />
+          <span>
+            <strong className="font-medium text-[var(--text)]">
+              Tentative time:
+            </strong>{" "}
+            Placeholder only — does not count toward capacity, utilization, or
+            project budgets until changed to Confirmed.
+          </span>
+        </div>
+      ) : null}
       <div>
         <div className="text-xs text-[var(--text-muted)]">Project</div>
         <div className="mt-0.5 flex items-center gap-2 font-medium text-[var(--text)]">

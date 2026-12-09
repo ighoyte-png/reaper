@@ -5,6 +5,8 @@ import {
   capacityLevel,
   dailyCapacityHours,
   personBookedHoursInRange,
+  personBookedHoursOnDay,
+  projectBookedHoursByProjectInRange,
   projectEndLookupFromProjects,
   sumBookedHoursFromDayMap,
   utilizationPct,
@@ -176,5 +178,84 @@ describe("personBookedHoursInRange project-end parity with Schedule", () => {
     );
     expect(helperBooked).toBe(scheduleBooked);
     expect(helperBooked).toBe(0);
+  });
+});
+
+describe("tentative assignment capacity rules", () => {
+  const day = "2026-04-06"; // Monday
+  const weekStart = "2026-04-06";
+  const weekEnd = "2026-04-10";
+  const tentativeA = weekly({
+    id: "tent-1",
+    project_id: "proj-1",
+    recurrence: "none",
+    recurrence_end_date: null,
+    start_date: day,
+    end_date: day,
+    hours_per_day: 6,
+    status: "tentative",
+  });
+  const tentativeB = weekly({
+    id: "tent-2",
+    project_id: "proj-2",
+    recurrence: "none",
+    recurrence_end_date: null,
+    start_date: day,
+    end_date: day,
+    hours_per_day: 4,
+    status: "tentative",
+  });
+  const confirmed = weekly({
+    id: "conf-1",
+    project_id: "proj-3",
+    recurrence: "none",
+    recurrence_end_date: null,
+    start_date: day,
+    end_date: day,
+    hours_per_day: 3,
+    status: "confirmed",
+  });
+
+  it("excludes tentative assignments by default across all capacity helpers", () => {
+    const all = [tentativeA, tentativeB, confirmed];
+    expect(personBookedHoursOnDay("p1", day, all, [])).toBe(3);
+    expect(personBookedHoursInRange("p1", weekStart, weekEnd, all, [])).toBe(3);
+
+    const occs = expandAssignmentsInRange(all, weekStart, weekEnd);
+    const dayMap = buildBookedHoursByPersonDay(occs, []);
+    expect(dayMap.get("p1")?.get(day)).toBe(3);
+
+    const byProject = projectBookedHoursByProjectInRange(
+      weekStart,
+      weekEnd,
+      all,
+      [],
+    );
+    expect(byProject.get("proj-1")).toBeUndefined();
+    expect(byProject.get("proj-2")).toBeUndefined();
+    expect(byProject.get("proj-3")).toBe(3);
+  });
+
+  it("includes tentative assignments when includeTentative is true (Schedule view toggle)", () => {
+    const all = [tentativeA, tentativeB, confirmed];
+    expect(personBookedHoursOnDay("p1", day, all, [], true)).toBe(13);
+    expect(
+      personBookedHoursInRange("p1", weekStart, weekEnd, all, [], true),
+    ).toBe(13);
+
+    const occs = expandAssignmentsInRange(all, weekStart, weekEnd);
+    const dayMap = buildBookedHoursByPersonDay(occs, [], true);
+    expect(dayMap.get("p1")?.get(day)).toBe(13);
+  });
+
+  it("counts an assignment toward capacity as soon as status changes from tentative to confirmed", () => {
+    const before = [tentativeA];
+    const after = [{ ...tentativeA, status: "confirmed" as const }];
+    expect(personBookedHoursInRange("p1", weekStart, weekEnd, before, [])).toBe(
+      0,
+    );
+    expect(personBookedHoursInRange("p1", weekStart, weekEnd, after, [])).toBe(
+      6,
+    );
   });
 });

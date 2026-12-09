@@ -133,7 +133,7 @@ export function UtilizationHeatmap({
       rangeEnd,
       projectEndById,
     );
-    return buildBookedHoursByPersonDay(occurrences, state.leave_days);
+    return buildBookedHoursByPersonDay(occurrences, state.leave_days, false);
   }, [state.assignments, state.leave_days, rangeStart, rangeEnd, projectEndById]);
 
   // Same assignment window as schedule — client math must see every row

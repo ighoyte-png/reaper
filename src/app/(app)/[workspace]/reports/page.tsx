@@ -251,7 +251,7 @@ function ReportsPageContent() {
           end,
           state.assignments,
           state.leave_days,
-          true,
+          false,
           projectEndById,
         );
         available += availableHoursInRange(
@@ -286,7 +286,7 @@ function ReportsPageContent() {
         thisEnd,
         state.assignments,
         state.leave_days,
-        true,
+        false,
         projectEndById,
       );
       const available = availableHoursInRange(

@@ -97,7 +97,7 @@ function UtilizationReportContent() {
         end,
         state.assignments,
         state.leave_days,
-        true,
+        false,
         scopedPersonIdSet,
         projectEndById,
       );

@@ -805,4 +805,35 @@ describe("projectBudgetReportMetrics", () => {
       metrics.scheduleUsedHours,
     );
   });
+
+  it("excludes tentative assignments from project budget burn until confirmed", () => {
+    const project = makeProject({
+      budget_monthly_reset: false,
+      budget_hours: 40,
+      start_date: "2026-01-15",
+      end_date: "2026-12-31",
+    });
+    const tentative = makeAssignment({
+      id: "a-tent",
+      start_date: "2026-02-03",
+      end_date: "2026-02-03",
+      hours_per_day: 8,
+      status: "tentative",
+    });
+    const asOf = new Date("2026-02-10T12:00:00");
+
+    const burnTentative = budgetBurn(project, [tentative], [], false, asOf);
+    expect(burnTentative.usedHours).toBe(0);
+    expect(burnTentative.remainingHours).toBe(40);
+
+    const burnConfirmed = budgetBurn(
+      project,
+      [{ ...tentative, status: "confirmed" }],
+      [],
+      false,
+      asOf,
+    );
+    expect(burnConfirmed.usedHours).toBe(8);
+    expect(burnConfirmed.remainingHours).toBe(32);
+  });
 });

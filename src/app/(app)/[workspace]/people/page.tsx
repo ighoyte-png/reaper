@@ -555,7 +555,7 @@ function PeoplePageContent() {
       end,
       state.assignments,
       state.leave_days,
-      true,
+      false,
       projectEndById,
     );
     const available = availableHoursInRange(
@@ -721,7 +721,7 @@ function PeoplePageContent() {
       end,
       state.assignments,
       state.leave_days,
-      true,
+      false,
       projectEndById,
     );
     const available = availableHoursInRange(

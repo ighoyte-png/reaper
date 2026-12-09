@@ -565,7 +565,7 @@ export default function DashboardPage() {
           end,
           state.assignments,
           state.leave_days,
-          true,
+          false,
           projectEndById,
         );
         const available = availableHoursInRange(
@@ -696,7 +696,7 @@ export default function DashboardPage() {
         end,
         state.assignments,
         state.leave_days,
-        true,
+        false,
         projectEndById,
       );
       thisWeekAvailable += availableHoursInRange(
