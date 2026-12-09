@@ -35,6 +35,7 @@ import {
   taskToClickUpBody,
   taskContentHash,
 } from "@/addons/clickup/mappers";
+import { commentPayloadFromHtml } from "@/addons/clickup/formatting";
 import { orderOutboxRowsForDrain } from "@/addons/clickup/outbox-order";
 import type {
   ClickUpAuth,
@@ -1282,6 +1283,7 @@ export async function reconcileProject(args: {
         ? notesToDescription(c.body)
         : String(c.body ?? "");
       if (!text.trim()) continue;
+      const commentPayload = commentPayloadFromHtml(c.body, text);
       // Prefer comment author's OAuth token for native attribution.
       const commentAuth = c.author_profile_id
         ? await resolveAttributionAuth({
@@ -1291,7 +1293,11 @@ export async function reconcileProject(args: {
             orgAuth: auth,
           })
         : auth;
-      const created = await cu.createTaskComment(commentAuth, taskCu, text);
+      const created = await cu.createTaskComment(
+        commentAuth,
+        taskCu,
+        commentPayload,
+      );
       await setLink(admin, orgId, "comment", c.id, String(created.id));
       summary.created += 1;
     } catch (e) {
@@ -1712,6 +1718,7 @@ async function pushEntityWithAuth(args: {
     const text =
       notesToDescription(comment.body) || String(comment.body ?? "");
     if (!text.trim()) return;
+    const commentPayload = commentPayloadFromHtml(comment.body, text);
     const existing = await getLink(admin, orgId, "comment", comment.id);
     if (existing) {
       try {
@@ -1722,7 +1729,7 @@ async function pushEntityWithAuth(args: {
           admin,
           orgId,
           write: async (writeAuth) => {
-            await cu.updateTaskComment(writeAuth, existing, text);
+            await cu.updateTaskComment(writeAuth, existing, commentPayload);
             await touchLinkPushMeta(
               admin,
               orgId,
@@ -1745,7 +1752,7 @@ async function pushEntityWithAuth(args: {
             const created = await cu.createTaskComment(
               writeAuth,
               taskCu,
-              text,
+              commentPayload,
             );
             await setLink(
               admin,
@@ -1770,7 +1777,11 @@ async function pushEntityWithAuth(args: {
       admin,
       orgId,
       write: async (writeAuth) => {
-        const created = await cu.createTaskComment(writeAuth, taskCu, text);
+        const created = await cu.createTaskComment(
+          writeAuth,
+          taskCu,
+          commentPayload,
+        );
         await setLink(admin, orgId, "comment", comment.id, String(created.id), {
           content_hash: `c:${normalizeDescription(text)}`,
           last_pushed_at: new Date().toISOString(),

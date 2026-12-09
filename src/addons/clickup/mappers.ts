@@ -5,20 +5,28 @@ import {
   dateKeyToClickUpMs,
   type CreateTaskBody,
 } from "@/addons/clickup/client";
+import { notesToMarkdown } from "@/addons/clickup/formatting";
+import { decodeHtmlEntities } from "@/lib/notes-html";
 import type { Task, TaskStatus } from "@/lib/types";
 
 const HTML_TAG = /<[^>]+>/g;
 
 export function notesToDescription(notes: string | null | undefined): string {
   if (!notes) return "";
-  return notes
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(HTML_TAG, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+  return decodeHtmlEntities(
+    notes
+      .replace(/<img\b[^>]*\bdata-type=["']custom-emoji["'][^>]*>/gi, (tag) => {
+        const m = /\bdata-name=["']([^"']+)["']/i.exec(tag);
+        return m?.[1] ? `:${m[1]}:` : "";
+      })
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<\/h[1-6]>/gi, "\n")
+      .replace(/<\/li>/gi, "\n")
+      .replace(/<\/(?:ul|ol|pre|div)>/gi, "\n")
+      .replace(HTML_TAG, ""),
+  )
+    .replace(/\u00A0/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -141,13 +149,13 @@ export function taskToClickUpBody(
     assigneeClickUpIds?: number[];
   },
 ): CreateTaskBody {
-  const description = appendReaperLink(
-    notesToDescription(task.notes),
+  const markdown = appendReaperLink(
+    notesToMarkdown(task.notes),
     opts?.reaperUrl ?? null,
   );
   const body: CreateTaskBody = {
     name: task.title || "Untitled",
-    description,
+    ...(markdown ? { markdown_content: markdown } : { description: "" }),
     status: mapReaperStatusToClickUp(task.status, statusMap),
   };
   const start = dateKeyToClickUpMs(task.start_date);

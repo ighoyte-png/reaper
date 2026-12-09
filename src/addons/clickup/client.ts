@@ -447,28 +447,59 @@ export async function listTaskComments(
     .map((id) => ({ id }));
 }
 
+export type ClickUpCommentAttributes = {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  code?: boolean;
+  link?: string;
+  list?: { list: "bullet" | "ordered" | "checked" | "unchecked" };
+  indent?: number;
+  "code-block"?: { "code-block": "plain" };
+};
+
+export type ClickUpCommentBlock = {
+  text: string;
+  attributes?: ClickUpCommentAttributes;
+};
+
+export type ClickUpCommentInput =
+  | string
+  | { commentText?: string; comment?: ClickUpCommentBlock[] };
+
+function serializeCommentBody(input: ClickUpCommentInput): string {
+  if (typeof input === "string") {
+    return JSON.stringify({ comment_text: input });
+  }
+  // Never send both `comment` and `comment_text` — ClickUp appends comment_text.
+  if (input.comment && input.comment.length > 0) {
+    return JSON.stringify({ comment: input.comment });
+  }
+  return JSON.stringify({ comment_text: input.commentText ?? "" });
+}
+
 export async function createTaskComment(
   auth: ClickUpAuth,
   taskId: string,
-  commentText: string,
+  comment: ClickUpCommentInput,
 ): Promise<{ id: string }> {
   return cuFetch<{ id: string }>(auth, `/task/${taskId}/comment`, {
     method: "POST",
-    body: JSON.stringify({ comment_text: commentText }),
+    body: serializeCommentBody(comment),
   });
 }
 
 export async function updateTaskComment(
   auth: ClickUpAuth,
   commentId: string,
-  commentText: string,
+  comment: ClickUpCommentInput,
 ): Promise<{ id?: string }> {
   return cuFetch<{ id?: string }>(
     auth,
     `/comment/${encodeURIComponent(commentId)}`,
     {
       method: "PUT",
-      body: JSON.stringify({ comment_text: commentText }),
+      body: serializeCommentBody(comment),
     },
   );
 }

@@ -64,7 +64,7 @@ function escapeAttr(text: string): string {
  * Decode common HTML entities in text nodes. Loops so double-encoded
  * values like `&amp;nbsp;` become a real non-breaking space.
  */
-function decodeHtmlEntities(text: string): string {
+export function decodeHtmlEntities(text: string): string {
   let cur = text;
   for (let pass = 0; pass < 4; pass++) {
     const next = cur
@@ -166,7 +166,7 @@ function sanitizeHref(href: string | null): string | null {
   return `https://${t}`;
 }
 
-type WalkNode = {
+export type WalkNode = {
   type: "text" | "element";
   text?: string;
   tag?: string;
@@ -175,7 +175,7 @@ type WalkNode = {
 };
 
 /** Minimal HTML tokenizer that works in browser and Node (no DOMParser). */
-function tokenizeHtml(html: string): WalkNode[] {
+export function tokenizeHtml(html: string): WalkNode[] {
   const root: WalkNode[] = [];
   const stack: { tag: string; node: WalkNode; children: WalkNode[] }[] = [];
   let i = 0;
@@ -221,7 +221,7 @@ function tokenizeHtml(html: string): WalkNode[] {
       while ((m = attrRe.exec(attrSrc))) {
         attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
       }
-      if (tag === "BR" || selfClosing) {
+      if (tag === "BR" || tag === "IMG" || tag === "HR" || selfClosing) {
         push({ type: "element", tag, attrs, children: [] });
         continue;
       }

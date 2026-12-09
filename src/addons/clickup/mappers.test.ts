@@ -8,6 +8,7 @@ import {
   shouldOmitStatusOnPush,
   stripReaperLinkFooter,
   taskContentHash,
+  taskToClickUpBody,
 } from "@/addons/clickup/mappers";
 
 describe("clickup mappers", () => {
@@ -93,5 +94,32 @@ describe("clickup mappers", () => {
     expect(reaperStatusClockMs("2026-11-27T12:00:00.000Z")).toBe(
       Date.parse("2026-11-27T12:00:00.000Z"),
     );
+  });
+
+  it("sends markdown_content for formatted task descriptions", () => {
+    const map = {
+      upcoming: "to do",
+      active: "in progress",
+      complete: "complete",
+    };
+    const body = taskToClickUpBody(
+      {
+        title: "Test",
+        status: "active",
+        start_date: null,
+        due_date: null,
+        notes: "<p><strong>Important</strong></p><ul><li><p>One</p></li><li><p>Two</p></li></ul>",
+        parent_id: null,
+      },
+      map,
+    );
+    expect(body.markdown_content).toBe("**Important**\n\n- One\n- Two");
+    expect(body.description).toBeUndefined();
+  });
+
+  it("separates list items with newlines in plain description normalization", () => {
+    expect(
+      normalizeDescription("<ul><li><p>One</p></li><li><p>Two</p></li></ul>"),
+    ).toBe("one two");
   });
 });
