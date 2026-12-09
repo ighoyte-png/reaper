@@ -49,6 +49,8 @@ export type ClickUpTask = {
   id: string;
   name: string;
   description?: string;
+  /** Returned when `include_markdown_description=true` is passed to GET /task. */
+  markdown_description?: string;
   status?: { status: string };
   start_date?: string | null;
   due_date?: string | null;
@@ -429,7 +431,7 @@ export async function getTask(
 ): Promise<ClickUpTask> {
   return cuFetch<ClickUpTask>(
     auth,
-    `/task/${encodeURIComponent(taskId)}?include_subtasks=true`,
+    `/task/${encodeURIComponent(taskId)}?include_subtasks=true&include_markdown_description=true`,
   );
 }
 

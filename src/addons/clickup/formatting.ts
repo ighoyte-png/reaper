@@ -6,6 +6,7 @@
 
 import {
   decodeHtmlEntities,
+  sanitizeNotesHtml,
   tokenizeHtml,
   type WalkNode,
 } from "@/lib/notes-html";
@@ -490,3 +491,315 @@ export function commentPayloadFromHtml(
   }
   return { commentText: plainFallback };
 }
+
+// ---------------------------------------------------------------------------
+// Inbound ClickUp → Reaper HTML (Markdown descriptions + Quill comment blocks)
+// ---------------------------------------------------------------------------
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderMarkdownInlineToHtml(text: string): string {
+  // 1. Protect inline code spans so markers inside code aren't parsed.
+  const codePlaceholders: string[] = [];
+  let s = text.replace(/`([^`\n]+)`/g, (_m, code: string) => {
+    const idx = codePlaceholders.length;
+    codePlaceholders.push(`<code>${escapeHtml(code)}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  // 2. Escape remaining raw HTML before applying markdown inline syntax.
+  s = escapeHtml(s);
+
+  // 3. Markdown links [label](https://...) or [label](mailto:...)
+  s = s.replace(
+    /\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)/gi,
+    (_m, label: string, url: string) =>
+      `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`,
+  );
+
+  // 4. Bold (**text** or __text__)
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_\n]+?)__/g, "<strong>$1</strong>");
+
+  // 5. Italic (*text* or _text_) — avoid matching snake_case identifiers.
+  s = s.replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, "<em>$1</em>");
+  s = s.replace(/(^|[\s(])_([^_\n]+?)_(?=$|[\s).,!?;:])/g, "$1<em>$2</em>");
+
+  // 6. Restore inline code placeholders.
+  s = s.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => {
+    return codePlaceholders[Number(idx)] ?? "";
+  });
+
+  return s;
+}
+
+/**
+ * Convert ClickUp `markdown_description` into sanitized Reaper TipTap HTML.
+ */
+export function markdownToNotesHtml(
+  markdown: string | null | undefined,
+): string {
+  if (!markdown) return "";
+  const normalized = markdown.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return "";
+
+  const lines = normalized.split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+
+    // Blank line
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (/^```/.test(line.trim())) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !/^```/.test(lines[i]!.trim())) {
+        codeLines.push(lines[i]!);
+        i += 1;
+      }
+      if (i < lines.length) i += 1; // consume closing ```
+      out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      continue;
+    }
+
+    // Headings (# .. ###; h4-h6 map to h3 since Reaper allows h1-h3)
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line.trim());
+    if (headingMatch) {
+      const level = Math.min(3, headingMatch[1]!.length);
+      out.push(
+        `<h${level}>${renderMarkdownInlineToHtml(headingMatch[2]!.trim())}</h${level}>`,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Bullet or ordered list
+    const listMatch = /^(\s*)(?:([-*+])|(\d+)\.)\s+(.*)$/.exec(line);
+    if (listMatch) {
+      const ordered = Boolean(listMatch[3]);
+      const tag = ordered ? "ol" : "ul";
+      const items: string[] = [];
+      while (i < lines.length) {
+        const lm = /^(\s*)(?:([-*+])|(\d+)\.)\s+(.*)$/.exec(lines[i]!);
+        if (!lm) break;
+        const itemOrdered = Boolean(lm[3]);
+        if (itemOrdered !== ordered) break;
+        items.push(`<li><p>${renderMarkdownInlineToHtml(lm[4]!.trim())}</p></li>`);
+        i += 1;
+      }
+      out.push(`<${tag}>${items.join("")}</${tag}>`);
+      continue;
+    }
+
+    // Paragraph (consecutive non-blank, non-block lines)
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i]!;
+      if (!cur.trim()) break;
+      if (
+        /^```/.test(cur.trim()) ||
+        /^#{1,6}\s+/.test(cur.trim()) ||
+        /^\s*(?:[-*+]|\d+\.)\s+/.test(cur)
+      ) {
+        break;
+      }
+      paraLines.push(renderMarkdownInlineToHtml(cur));
+      i += 1;
+    }
+    if (paraLines.length > 0) {
+      out.push(`<p>${paraLines.join("<br>")}</p>`);
+    }
+  }
+
+  return sanitizeNotesHtml(out.join(""));
+}
+
+export type ClickUpInboundCommentPart =
+  | string
+  | {
+      text?: string;
+      type?: string;
+      user?: { id?: number; username?: string; email?: string };
+      emoticon?: { code?: string };
+      attributes?: Record<string, unknown>;
+    };
+
+function extractListKind(
+  attrs: Record<string, unknown> | undefined,
+): "bullet" | "ordered" | null {
+  if (!attrs || !attrs.list) return null;
+  const raw =
+    typeof attrs.list === "string"
+      ? attrs.list
+      : typeof attrs.list === "object" && attrs.list !== null
+        ? String((attrs.list as { list?: unknown }).list ?? "")
+        : "";
+  if (raw === "ordered") return "ordered";
+  if (
+    raw === "bullet" ||
+    raw === "checked" ||
+    raw === "unchecked" ||
+    raw === "toggled"
+  ) {
+    return "bullet";
+  }
+  return null;
+}
+
+function isCodeBlockAttr(attrs: Record<string, unknown> | undefined): boolean {
+  if (!attrs) return false;
+  return Boolean(attrs["code-block"]);
+}
+
+function renderInlineClickUpSegment(
+  text: string,
+  attrs: Record<string, unknown> | undefined,
+): string {
+  if (!text) return "";
+  let html = escapeHtml(text);
+  if (!attrs) return html;
+  if (attrs.code) html = `<code>${html}</code>`;
+  if (attrs.bold) html = `<strong>${html}</strong>`;
+  if (attrs.italic) html = `<em>${html}</em>`;
+  if (attrs.underline) html = `<u>${html}</u>`;
+  const link = typeof attrs.link === "string" ? isAbsoluteExternalHref(attrs.link) : null;
+  if (link) {
+    html = `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${html}</a>`;
+  }
+  return html;
+}
+
+/**
+ * Convert ClickUp's Quill-style `comment.comment` array into sanitized Reaper HTML.
+ */
+export function clickUpCommentBlocksToNotesHtml(
+  parts: ReadonlyArray<ClickUpInboundCommentPart>,
+): string {
+  type Line = {
+    html: string;
+    raw: string;
+    list: "bullet" | "ordered" | null;
+    codeBlock: boolean;
+  };
+
+  const lines: Line[] = [];
+  let curHtml = "";
+  let curRaw = "";
+
+  const flushLine = (attrs?: Record<string, unknown>) => {
+    lines.push({
+      html: curHtml,
+      raw: curRaw,
+      list: extractListKind(attrs),
+      codeBlock: isCodeBlockAttr(attrs),
+    });
+    curHtml = "";
+    curRaw = "";
+  };
+
+  for (const part of parts) {
+    if (typeof part === "string") {
+      const pieces = part.replace(/\r\n/g, "\n").split("\n");
+      for (let idx = 0; idx < pieces.length; idx += 1) {
+        const piece = pieces[idx]!;
+        if (piece) {
+          curHtml += escapeHtml(piece);
+          curRaw += piece;
+        }
+        if (idx < pieces.length - 1) flushLine();
+      }
+      continue;
+    }
+
+    if (part.type === "tag" && part.user?.username) {
+      const mention = `@${part.user.username.replace(/^@/, "")}`;
+      curHtml += escapeHtml(mention);
+      curRaw += mention;
+      continue;
+    }
+
+    if (part.type === "emoticon" && part.emoticon?.code) {
+      const code = parseInt(part.emoticon.code, 16);
+      const glyph = Number.isFinite(code)
+        ? String.fromCodePoint(code)
+        : String(part.text ?? "");
+      curHtml += escapeHtml(glyph);
+      curRaw += glyph;
+      continue;
+    }
+
+    const rawText = String(part.text ?? "").replace(/\r\n/g, "\n");
+    const attrs = part.attributes;
+
+    // Block-level newline fragment (ClickUp/Quill convention)
+    if (rawText === "\n") {
+      flushLine(attrs);
+      continue;
+    }
+
+    const pieces = rawText.split("\n");
+    for (let idx = 0; idx < pieces.length; idx += 1) {
+      const piece = pieces[idx]!;
+      if (piece) {
+        curHtml += renderInlineClickUpSegment(piece, attrs);
+        curRaw += piece;
+      }
+      if (idx < pieces.length - 1) {
+        flushLine(idx === pieces.length - 2 ? attrs : undefined);
+      }
+    }
+  }
+
+  if (curHtml || curRaw) {
+    flushLine();
+  }
+
+  // Group consecutive lines into HTML blocks (<p>, <ul>, <ol>, <pre><code>).
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line.codeBlock) {
+      const codeLines: string[] = [];
+      while (i < lines.length && lines[i]!.codeBlock) {
+        codeLines.push(lines[i]!.raw);
+        i += 1;
+      }
+      out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      continue;
+    }
+    if (line.list) {
+      const kind = line.list;
+      const tag = kind === "ordered" ? "ol" : "ul";
+      const items: string[] = [];
+      while (i < lines.length && lines[i]!.list === kind) {
+        items.push(`<li><p>${lines[i]!.html}</p></li>`);
+        i += 1;
+      }
+      out.push(`<${tag}>${items.join("")}</${tag}>`);
+      continue;
+    }
+    if (!line.html.trim() && !line.raw.trim()) {
+      i += 1;
+      continue;
+    }
+    out.push(`<p>${line.html}</p>`);
+    i += 1;
+  }
+
+  return sanitizeNotesHtml(out.join(""));
+}
+

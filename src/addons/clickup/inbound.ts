@@ -29,6 +29,11 @@ import {
   notesToDescription,
   normalizeDescription,
 } from "@/addons/clickup/mappers";
+import {
+  clickUpCommentBlocksToNotesHtml,
+  markdownToNotesHtml,
+  type ClickUpInboundCommentPart,
+} from "@/addons/clickup/formatting";
 import type {
   AddonClickupSettingsRow,
   ClickUpAuth,
@@ -55,8 +60,8 @@ export type ClickUpWebhookHistoryItem = {
     comment_text?: string;
     /** Official ClickUp webhook field for plain comment body. */
     text_content?: string;
-    /** Rich-text segments when text_content / comment_text are absent. */
-    comment?: Array<{ text?: string } | string>;
+    /** Rich-text segments (Quill-style ops) with inline/list/code attributes. */
+    comment?: ClickUpInboundCommentPart[];
     user?: { id?: number; email?: string; username?: string };
     _version_vector?: {
       vector?: Array<{ deleted?: boolean; version?: number; master_id?: number }>;
@@ -260,6 +265,16 @@ async function listIsGanttProtected(
   return Boolean(data?.gantt_enabled);
 }
 
+function hasRichClickUpCommentParts(
+  parts: ReadonlyArray<ClickUpInboundCommentPart>,
+): boolean {
+  return parts.some((part) => {
+    if (typeof part === "string") return false;
+    if (part.type === "tag" || part.type === "emoticon") return true;
+    return Boolean(part.attributes && Object.keys(part.attributes).length > 0);
+  });
+}
+
 function commentTextFromHistory(
   item: ClickUpWebhookHistoryItem | undefined,
 ): string {
@@ -267,6 +282,10 @@ function commentTextFromHistory(
   if (!c) {
     // `after` on comment events is the comment id, not the body.
     return "";
+  }
+  if (Array.isArray(c.comment) && hasRichClickUpCommentParts(c.comment)) {
+    const html = clickUpCommentBlocksToNotesHtml(c.comment);
+    if (html.trim()) return html;
   }
   const direct = String(
     c.text_content ?? c.comment_text ?? c.text ?? "",
@@ -281,6 +300,15 @@ function commentTextFromHistory(
       .trim();
   }
   return "";
+}
+
+function notesFromClickUpTask(cuTask: cu.ClickUpTask): string {
+  const md = stripReaperLinkFooter(cuTask.markdown_description);
+  if (md) {
+    const html = markdownToNotesHtml(md);
+    if (html) return html;
+  }
+  return stripReaperLinkFooter(cuTask.description);
 }
 
 function commentIdFromHistory(
@@ -838,7 +866,7 @@ async function applyTaskSnapshot(args: {
   }
 
   const link = await getLinkByClickUpId(admin, orgId, "task", cuTask.id);
-  const notes = stripReaperLinkFooter(cuTask.description);
+  const notes = notesFromClickUpTask(cuTask);
   const mappedStatus = mapClickUpStatusToReaper(
     cuTask.status?.status,
     statusMap,
@@ -888,7 +916,19 @@ async function applyTaskSnapshot(args: {
     patch.title = cuTask.name || task.title;
   }
   if ((applyAll || fields?.description) && eventMs >= reaperEditedMs) {
-    patch.notes = notes;
+    const existingNotes = (task.notes as string | null) ?? "";
+    const sameText =
+      normalizeDescription(notes) === normalizeDescription(existingNotes);
+    const pushedMs = link?.last_pushed_at ? Date.parse(link.last_pushed_at) : NaN;
+    const withinPushEcho =
+      Number.isFinite(pushedMs) && Math.abs(eventMs - pushedMs) <= ECHO_WINDOW_MS;
+    const incomingIsPlain = !/<[a-z][^>]*>/i.test(notes);
+    const existingHasHtml = /<[a-z][^>]*>/i.test(existingNotes);
+    // Never downgrade formatted Reaper HTML to plain text or clobber it on a
+    // push echo when the normalized description text didn't actually change.
+    if (!(sameText && (withinPushEcho || (incomingIsPlain && existingHasHtml)))) {
+      patch.notes = notes;
+    }
   }
   // Gantt lists: Reaper owns start/due dates — never overwrite from ClickUp.
   const ganttProtected = await listIsGanttProtected(
@@ -1003,7 +1043,7 @@ async function importClickUpTask(args: {
 
   const mappedStatus =
     mapClickUpStatusToReaper(cuTask.status?.status, statusMap) ?? "upcoming";
-  const notes = stripReaperLinkFooter(cuTask.description);
+  const notes = notesFromClickUpTask(cuTask);
   let assigneePersonId = await resolvePersonFromClickUpUser(
     admin,
     orgId,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  clickUpCommentBlocksToNotesHtml,
   commentPayloadFromHtml,
+  markdownToNotesHtml,
   notesToClickUpCommentBlocks,
   notesToMarkdown,
 } from "@/addons/clickup/formatting";
@@ -104,5 +106,64 @@ describe("notesToClickUpCommentBlocks", () => {
     ).toEqual({
       comment: [{ text: "Bold", attributes: { bold: true } }],
     });
+  });
+});
+
+describe("markdownToNotesHtml (ClickUp → Reaper task descriptions)", () => {
+  it("converts headings, bold, italic, inline code, links, lists, and code blocks", () => {
+    const md = [
+      "## Overview",
+      "",
+      "Check **bold**, *italic*, `npm test`, and [docs](https://example.com).",
+      "",
+      "- First",
+      "- Second",
+      "",
+      "1. Step one",
+      "2. Step two",
+      "",
+      "```",
+      "const a = 1;",
+      "```",
+    ].join("\n");
+
+    const html = markdownToNotesHtml(md);
+    expect(html).toContain("<h2>Overview</h2>");
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<em>italic</em>");
+    expect(html).toContain("<code>npm test</code>");
+    expect(html).toContain('href="https://example.com"');
+    expect(html).toContain("<ul><li><p>First</p></li><li><p>Second</p></li></ul>");
+    expect(html).toContain("<ol><li><p>Step one</p></li><li><p>Step two</p></li></ol>");
+    expect(html).toContain("<pre><code>const a = 1;</code></pre>");
+  });
+});
+
+describe("clickUpCommentBlocksToNotesHtml (ClickUp → Reaper comments)", () => {
+  it("preserves bold, italic, underline, inline code, links, lists, code blocks, and mentions", () => {
+    const html = clickUpCommentBlocksToNotesHtml([
+      { text: "Hey " },
+      { type: "tag", user: { username: "ian" } },
+      { text: " check " },
+      { text: "bold", attributes: { bold: true } },
+      { text: " and " },
+      { text: "italic", attributes: { italic: true } },
+      { text: " and " },
+      { text: "link", attributes: { link: "https://reaperpm.com" } },
+      { text: "\n" },
+      { text: "Item one" },
+      { text: "\n", attributes: { list: { list: "bullet" } } },
+      { text: "Item two" },
+      { text: "\n", attributes: { list: { list: "bullet" } } },
+      { text: "const x = 1;" },
+      { text: "\n", attributes: { "code-block": { "code-block": "plain" } } },
+    ]);
+
+    expect(html).toContain("@ian");
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<em>italic</em>");
+    expect(html).toContain('href="https://reaperpm.com"');
+    expect(html).toContain("<ul><li><p>Item one</p></li><li><p>Item two</p></li></ul>");
+    expect(html).toContain("<pre><code>const x = 1;</code></pre>");
   });
 });
