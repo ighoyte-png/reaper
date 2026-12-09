@@ -4520,8 +4520,8 @@ export function ScheduleGrid() {
                       }
                       title={
                         includeTentativeInCapacity
-                          ? "Hide Tentative Schedule Assignment Utilization"
-                          : "Show Tentative Schedule Assignment Utilization"
+                          ? "Hide Tentative Assignment Utilization"
+                          : "Show Tentative Assignment Utilization"
                       }
                       aria-label="Include tentative time in schedule capacity"
                       aria-pressed={includeTentativeInCapacity}
