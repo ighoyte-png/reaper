@@ -6170,6 +6170,9 @@ function CommentThread({
 }) {
   const [rootComposerOpen, setRootComposerOpen] = useState(false);
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const threads = groupCommentsIntoThreads(comments);
 
   useEffect(() => {
@@ -6186,6 +6189,12 @@ function CommentThread({
       );
       if (notesHasContent(replyDraft)) {
         setReplyingToId(group.root.id);
+        setCollapsedIds((prev) => {
+          if (!prev.has(group.root.id)) return prev;
+          const next = new Set(prev);
+          next.delete(group.root.id);
+          return next;
+        });
         break;
       }
     }
@@ -6201,52 +6210,88 @@ function CommentThread({
     );
   }, [ctx.mode, task.id]);
 
+  function expandThread(rootId: string) {
+    setCollapsedIds((prev) => {
+      if (!prev.has(rootId)) return prev;
+      const next = new Set(prev);
+      next.delete(rootId);
+      return next;
+    });
+  }
+
+  function toggleCollapsed(rootId: string) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  }
+
+  function startReply(rootId: string) {
+    setRootComposerOpen(false);
+    expandThread(rootId);
+    setReplyingToId(rootId);
+  }
+
   return (
     <div className="space-y-3">
       {threads.length === 0 ? (
         <p className="text-xs text-[var(--text-muted)]">No comments yet</p>
       ) : (
-        threads.map(({ root, replies }) => (
-          <div key={root.id} className="space-y-2">
-            <CommentItem
-              comment={root}
-              ctx={ctx}
-              hasReplies={replies.length > 0}
-            />
-            {replies.length > 0 || replyingToId === root.id ? (
-              <div className="ml-4 space-y-2 border-l border-[var(--border)] pl-3 sm:ml-6 sm:pl-4">
-                {replies.map((reply) => (
-                  <CommentItem key={reply.id} comment={reply} ctx={ctx} />
-                ))}
-                {ctx.profileId && replyingToId === root.id ? (
-                  <CommentComposer
-                    taskId={task.id}
-                    parentCommentId={root.id}
-                    ctx={ctx}
-                    autoFocus
-                    placeholder="Write a reply... Use @ to mention"
-                    submitLabel="Reply"
-                    onCancel={() => setReplyingToId(null)}
-                    onSubmitted={() => setReplyingToId(null)}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-            {ctx.profileId && replyingToId !== root.id ? (
-              <button
-                type="button"
-                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-[color-mix(in_srgb,var(--text)_22%,transparent)] px-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
-                onClick={() => {
-                  setRootComposerOpen(false);
-                  setReplyingToId(root.id);
-                }}
-              >
-                <Reply size={13} strokeWidth={1.75} />
-                Reply
-              </button>
-            ) : null}
-          </div>
-        ))
+        threads.map(({ root, replies }) => {
+          const collapsed =
+            collapsedIds.has(root.id) && replyingToId !== root.id;
+          const showReplies =
+            !collapsed && (replies.length > 0 || replyingToId === root.id);
+          return (
+            <div key={root.id} className="space-y-2">
+              <CommentItem
+                comment={root}
+                ctx={ctx}
+                hasReplies={replies.length > 0}
+                onReply={
+                  ctx.profileId ? () => startReply(root.id) : undefined
+                }
+              />
+              {replies.length > 0 ? (
+                <button
+                  type="button"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
+                  onClick={() => toggleCollapsed(root.id)}
+                  aria-expanded={!collapsed}
+                >
+                  {collapsed ? (
+                    <ChevronRight size={14} strokeWidth={1.75} />
+                  ) : (
+                    <ChevronDown size={14} strokeWidth={1.75} />
+                  )}
+                  {replies.length}{" "}
+                  {replies.length === 1 ? "reply" : "replies"}
+                </button>
+              ) : null}
+              {showReplies ? (
+                <div className="ml-4 space-y-2 border-l border-[var(--border)] pl-3 sm:ml-6 sm:pl-4">
+                  {replies.map((reply) => (
+                    <CommentItem key={reply.id} comment={reply} ctx={ctx} />
+                  ))}
+                  {ctx.profileId && replyingToId === root.id ? (
+                    <CommentComposer
+                      taskId={task.id}
+                      parentCommentId={root.id}
+                      ctx={ctx}
+                      autoFocus
+                      placeholder="Write a reply... Use @ to mention"
+                      submitLabel="Reply"
+                      onCancel={() => setReplyingToId(null)}
+                      onSubmitted={() => setReplyingToId(null)}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        })
       )}
       {ctx.profileId ? (
         rootComposerOpen ? (
@@ -6268,7 +6313,7 @@ function CommentThread({
               setRootComposerOpen(true);
             }}
           >
-            <Reply size={13} strokeWidth={1.75} />
+            <MessageSquare size={13} strokeWidth={1.75} />
             Add comment
           </button>
         )
@@ -6281,11 +6326,14 @@ function CommentItem({
   comment,
   ctx,
   hasReplies = false,
+  onReply,
 }: {
   comment: TaskComment;
   ctx: BoardCtx;
   /** When deleting a root, warn that nested replies cascade-delete. */
   hasReplies?: boolean;
+  /** Root comments only — opens the nested reply composer. */
+  onReply?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.body);
@@ -6314,7 +6362,8 @@ function CommentItem({
     comment.updated_at && comment.updated_at !== comment.created_at,
   );
   const canShare = Boolean(ctx.shareCommentLink);
-  const showActions = canShare || isAuthor || canDelete;
+  const canReply = Boolean(onReply);
+  const showActions = canShare || isAuthor || canDelete || canReply;
   const isFocusedComment = ctx.focusCommentId === comment.id;
   // Disable edit/delete hit-testing during text drag without a React re-render
   // (setState on mousedown remounts/shifts selection in Chromium).
@@ -6487,6 +6536,17 @@ function CommentItem({
                       : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto",
                   )}
                 >
+                  {canReply ? (
+                    <button
+                      type="button"
+                      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
+                      aria-label="Reply in thread"
+                      title="Reply"
+                      onClick={onReply}
+                    >
+                      <Reply size={13} strokeWidth={1.75} />
+                    </button>
+                  ) : null}
                   {canShare ? (
                     <button
                       type="button"
