@@ -268,6 +268,8 @@ export interface TaskComment {
   id: string;
   organization_id: string;
   task_id: string;
+  /** Root when null; otherwise id of a root comment on the same task (one-level threads). */
+  parent_comment_id: string | null;
   /** Null when the author's Auth/profile was removed. */
   author_profile_id: string | null;
   body: string;

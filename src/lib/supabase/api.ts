@@ -249,6 +249,9 @@ export function mapTaskComment(row: Record<string, unknown>): TaskComment {
     id: String(row.id),
     organization_id: String(row.organization_id),
     task_id: String(row.task_id),
+    parent_comment_id: row.parent_comment_id
+      ? String(row.parent_comment_id)
+      : null,
     author_profile_id: row.author_profile_id
       ? String(row.author_profile_id)
       : null,
@@ -4254,10 +4257,33 @@ export async function upsertTaskCommentRow(
   supabase: SupabaseClient,
   comment: TaskComment,
 ) {
+  const parentId = comment.parent_comment_id?.trim() || null;
+  if (parentId) {
+    const { data: parentRow, error: parentError } = await supabase
+      .from("task_comments")
+      .select("id, task_id, organization_id, parent_comment_id")
+      .eq("id", parentId)
+      .maybeSingle();
+    if (parentError) throw parentError;
+    if (!parentRow) {
+      throw new Error("Parent comment not found");
+    }
+    if (
+      String(parentRow.task_id) !== comment.task_id ||
+      String(parentRow.organization_id) !== comment.organization_id
+    ) {
+      throw new Error("Parent comment must belong to the same task");
+    }
+    if (parentRow.parent_comment_id) {
+      throw new Error("Cannot reply to a reply (one-level threads only)");
+    }
+  }
+
   const payload = {
     id: comment.id,
     organization_id: comment.organization_id,
     task_id: comment.task_id,
+    parent_comment_id: parentId,
     author_profile_id: comment.author_profile_id,
     body: comment.body,
     created_at: comment.created_at,
@@ -4270,6 +4296,15 @@ export async function upsertTaskCommentRow(
     if (!error) {
       console.warn(
         "task_comments.updated_at missing — apply supabase/migrations/029_task_comment_update.sql",
+      );
+    }
+  }
+  if (error && /parent_comment_id/i.test(error.message)) {
+    const { parent_comment_id: _dropParent, ...withoutParent } = payload;
+    ({ error } = await supabase.from("task_comments").upsert(withoutParent));
+    if (!error) {
+      console.warn(
+        "task_comments.parent_comment_id missing — apply supabase/migrations/129_task_comment_parent.sql",
       );
     }
   }

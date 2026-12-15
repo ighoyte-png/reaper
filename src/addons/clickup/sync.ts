@@ -1273,7 +1273,14 @@ export async function reconcileProject(args: {
       "task_id",
       taskRows.map((t) => t.id),
     );
-  for (const c of comments ?? []) {
+  // Roots before replies so threaded creates can resolve parent ClickUp ids.
+  const orderedComments = [...(comments ?? [])].sort((a, b) => {
+    const aParent = a.parent_comment_id ? 1 : 0;
+    const bParent = b.parent_comment_id ? 1 : 0;
+    if (aParent !== bParent) return aParent - bParent;
+    return String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""));
+  });
+  for (const c of orderedComments) {
     try {
       const already = await getLink(admin, orgId, "comment", c.id);
       if (already) continue;
@@ -1293,11 +1300,31 @@ export async function reconcileProject(args: {
             orgAuth: auth,
           })
         : auth;
-      const created = await cu.createTaskComment(
-        commentAuth,
-        taskCu,
-        commentPayload,
-      );
+      const parentId =
+        typeof c.parent_comment_id === "string"
+          ? c.parent_comment_id.trim() || null
+          : null;
+      let created: { id: string };
+      if (parentId) {
+        const parentCu = await getLink(admin, orgId, "comment", parentId);
+        if (!parentCu) {
+          summary.errors.push(
+            `Comment reply ${c.id}: parent not linked in ClickUp`,
+          );
+          continue;
+        }
+        created = await cu.createThreadedComment(
+          commentAuth,
+          parentCu,
+          commentPayload,
+        );
+      } else {
+        created = await cu.createTaskComment(
+          commentAuth,
+          taskCu,
+          commentPayload,
+        );
+      }
       await setLink(admin, orgId, "comment", c.id, String(created.id));
       summary.created += 1;
     } catch (e) {
@@ -1719,6 +1746,26 @@ async function pushEntityWithAuth(args: {
       notesToDescription(comment.body) || String(comment.body ?? "");
     if (!text.trim()) return;
     const commentPayload = commentPayloadFromHtml(comment.body, text);
+    const parentCommentId =
+      typeof comment.parent_comment_id === "string"
+        ? comment.parent_comment_id.trim() || null
+        : null;
+    const parentCuId = parentCommentId
+      ? await getLink(admin, orgId, "comment", parentCommentId)
+      : null;
+    if (parentCommentId && !parentCuId) {
+      throw new Error(
+        "Parent comment not yet linked in ClickUp — will retry after parent sync",
+      );
+    }
+
+    async function createOnClickUp(writeAuth: typeof auth) {
+      if (parentCuId) {
+        return cu.createThreadedComment(writeAuth, parentCuId, commentPayload);
+      }
+      return cu.createTaskComment(writeAuth, taskCu!, commentPayload);
+    }
+
     const existing = await getLink(admin, orgId, "comment", comment.id);
     if (existing) {
       try {
@@ -1749,11 +1796,7 @@ async function pushEntityWithAuth(args: {
           admin,
           orgId,
           write: async (writeAuth) => {
-            const created = await cu.createTaskComment(
-              writeAuth,
-              taskCu,
-              commentPayload,
-            );
+            const created = await createOnClickUp(writeAuth);
             await setLink(
               admin,
               orgId,
@@ -1777,11 +1820,7 @@ async function pushEntityWithAuth(args: {
       admin,
       orgId,
       write: async (writeAuth) => {
-        const created = await cu.createTaskComment(
-          writeAuth,
-          taskCu,
-          commentPayload,
-        );
+        const created = await createOnClickUp(writeAuth);
         await setLink(admin, orgId, "comment", comment.id, String(created.id), {
           content_hash: `c:${normalizeDescription(text)}`,
           last_pushed_at: new Date().toISOString(),
@@ -1889,6 +1928,34 @@ export async function processOutbox(
     }
   }
 
+  const commentIds = rawRows
+    .filter((r) => r.entity_type === "comment" && r.op !== "delete")
+    .map((r) => String(r.reaper_id));
+  const commentParentById = new Map<string, string | null>();
+  const linkedCommentIds = new Set<string>();
+  if (commentIds.length > 0) {
+    const { data: commentRows } = await admin
+      .from("task_comments")
+      .select("id, parent_comment_id")
+      .eq("organization_id", orgId)
+      .in("id", commentIds);
+    for (const c of commentRows ?? []) {
+      commentParentById.set(
+        String(c.id),
+        c.parent_comment_id ? String(c.parent_comment_id) : null,
+      );
+    }
+    const { data: commentLinks } = await admin
+      .from("addon_clickup_links")
+      .select("reaper_id")
+      .eq("organization_id", orgId)
+      .eq("entity_type", "comment")
+      .in("reaper_id", commentIds);
+    for (const l of commentLinks ?? []) {
+      linkedCommentIds.add(String(l.reaper_id));
+    }
+  }
+
   const ordered = orderOutboxRowsForDrain(
     rawRows.map((r) => ({
       id: String(r.id),
@@ -1897,7 +1964,7 @@ export async function processOutbox(
       op: String(r.op),
       created_at: (r.created_at as string | null) ?? null,
     })),
-    { taskSortOrder, linkedTaskIds },
+    { taskSortOrder, linkedTaskIds, commentParentById, linkedCommentIds },
   );
   const byId = new Map(rawRows.map((r) => [String(r.id), r]));
 

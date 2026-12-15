@@ -107,6 +107,7 @@ import {
   taskIdsWithCommentDrafts,
   writeCommentDraft,
 } from "@/lib/comment-drafts";
+import { groupCommentsIntoThreads } from "@/lib/domain/comment-threads";
 import {
   clearTaskCreateDraft,
   listTaskCreateDrafts,
@@ -367,6 +368,7 @@ type BoardCtx = {
     html: string,
     mentionedPersonIds: string[],
     commentId?: string,
+    parentCommentId?: string | null,
   ) => void;
   editComment: (
     comment: TaskComment,
@@ -2099,6 +2101,7 @@ export function ProjectTaskBoard({
     html: string,
     mentionedPersonIds: string[],
     commentId?: string,
+    parentCommentId?: string | null,
   ) {
     if (!profile) return;
     const id = commentId ?? newId("tcom");
@@ -2106,6 +2109,7 @@ export function ProjectTaskBoard({
       id,
       organization_id: state.organization.id,
       task_id: taskId,
+      parent_comment_id: parentCommentId?.trim() || null,
       author_profile_id: profile.id,
       body: html,
       created_at: new Date().toISOString(),
@@ -6024,49 +6028,49 @@ function TaskActivityMeta({ task, ctx }: { task: Task; ctx: BoardCtx }) {
   );
 }
 
-function CommentThread({
-  task,
-  comments,
+function CommentComposer({
+  taskId,
+  parentCommentId,
   ctx,
+  placeholder,
+  submitLabel,
+  autoFocus,
+  onCancel,
+  onSubmitted,
+  className,
 }: {
-  task: Task;
-  comments: TaskComment[];
+  taskId: string;
+  parentCommentId?: string | null;
   ctx: BoardCtx;
+  placeholder: string;
+  submitLabel: string;
+  autoFocus?: boolean;
+  onCancel?: () => void;
+  onSubmitted?: () => void;
+  className?: string;
 }) {
   const [draft, setDraft] = useState("");
-  const [replying, setReplying] = useState(false);
   const [fileAttachmentCount, setFileAttachmentCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const editorRef = useRef<SimpleRichTextEditorHandle>(null);
   const [draftCommentId, setDraftCommentId] = useState(() =>
     ctx.newId("tcom"),
   );
-  const sorted = [...comments].sort((a, b) =>
-    a.created_at.localeCompare(b.created_at),
-  );
+  const parentId = parentCommentId?.trim() || null;
 
   useEffect(() => {
     if (!ctx.profileId) return;
-    const stored = readCommentDraft(ctx.profileId, task.id);
+    const stored = readCommentDraft(ctx.profileId, taskId, parentId);
     if (!notesHasContent(stored)) return;
     setDraft(stored);
-    setReplying(true);
-  }, [ctx.profileId, task.id]);
-
-  // ClickUp has no comment-deleted webhook — reconcile when the thread opens.
-  useEffect(() => {
-    if (ctx.mode !== "supabase") return;
-    void import("@/addons/clickup/request-drain").then((m) =>
-      m.requestClickUpCommentPrune(task.id),
-    );
-  }, [ctx.mode, task.id]);
+  }, [ctx.profileId, taskId, parentId]);
 
   function updateDraft(html: string) {
     setDraft(html);
-    writeCommentDraft(ctx.profileId, task.id, html);
+    writeCommentDraft(ctx.profileId, taskId, html, parentId);
   }
 
-  function cancelReply() {
+  function resetComposer() {
     if (ctx.mode === "supabase") {
       void cleanupEntityAttachmentsClient({
         entityType: "comment",
@@ -6076,11 +6080,15 @@ function CommentThread({
     setDraft("");
     setFileAttachmentCount(0);
     setDraftCommentId(ctx.newId("tcom"));
-    setReplying(false);
-    clearCommentDraft(ctx.profileId, task.id);
+    clearCommentDraft(ctx.profileId, taskId, parentId);
   }
 
-  async function submitReply() {
+  function cancel() {
+    resetComposer();
+    onCancel?.();
+  }
+
+  async function submit() {
     if (saving) return;
     if (!notesHasContent(draft) && fileAttachmentCount === 0) return;
     setSaving(true);
@@ -6092,16 +6100,17 @@ function CommentThread({
       }
       if (!notesHasContent(html) && fileAttachmentCount === 0) return;
       ctx.addComment(
-        task.id,
+        taskId,
         html,
         extractMentionPersonIds(html),
         draftCommentId,
+        parentId,
       );
       setDraft("");
       setFileAttachmentCount(0);
       setDraftCommentId(ctx.newId("tcom"));
-      setReplying(false);
-      clearCommentDraft(ctx.profileId, task.id);
+      clearCommentDraft(ctx.profileId, taskId, parentId);
+      onSubmitted?.();
     } catch {
       // Error already reported via onAttachmentError.
     } finally {
@@ -6110,59 +6119,157 @@ function CommentThread({
   }
 
   return (
+    <div className={cn("space-y-2.5", className)}>
+      <SimpleRichTextEditor
+        ref={editorRef}
+        autoFocus={autoFocus}
+        value={draft}
+        onChange={updateDraft}
+        placeholder={placeholder}
+        mentionPeople={ctx.mentionPeople}
+        enableAttachments={ctx.mode === "supabase"}
+        attachmentEntityType="comment"
+        attachmentEntityId={draftCommentId}
+        isDemo={ctx.mode === "demo"}
+        onAttachmentError={ctx.onAttachmentError}
+        onFileAttachmentsChange={(items) =>
+          setFileAttachmentCount(items.length)
+        }
+      />
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="h-7 cursor-pointer rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={saving}
+          onClick={() => void submit()}
+        >
+          {saving ? "Saving…" : submitLabel}
+        </button>
+        {onCancel ? (
+          <button
+            type="button"
+            className="h-7 cursor-pointer rounded-md border border-[var(--border)] px-3 text-xs text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
+            onClick={cancel}
+          >
+            Cancel
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function CommentThread({
+  task,
+  comments,
+  ctx,
+}: {
+  task: Task;
+  comments: TaskComment[];
+  ctx: BoardCtx;
+}) {
+  const [rootComposerOpen, setRootComposerOpen] = useState(false);
+  const [replyingToId, setReplyingToId] = useState<string | null>(null);
+  const threads = groupCommentsIntoThreads(comments);
+
+  useEffect(() => {
+    if (!ctx.profileId) return;
+    const rootDraft = readCommentDraft(ctx.profileId, task.id);
+    if (notesHasContent(rootDraft)) {
+      setRootComposerOpen(true);
+    }
+    for (const group of threads) {
+      const replyDraft = readCommentDraft(
+        ctx.profileId,
+        task.id,
+        group.root.id,
+      );
+      if (notesHasContent(replyDraft)) {
+        setReplyingToId(group.root.id);
+        break;
+      }
+    }
+    // Only restore drafts when the thread first mounts / task changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
+  }, [ctx.profileId, task.id]);
+
+  // ClickUp has no comment-deleted webhook — reconcile when the thread opens.
+  useEffect(() => {
+    if (ctx.mode !== "supabase") return;
+    void import("@/addons/clickup/request-drain").then((m) =>
+      m.requestClickUpCommentPrune(task.id),
+    );
+  }, [ctx.mode, task.id]);
+
+  return (
     <div className="space-y-3">
-      {sorted.length === 0 ? (
+      {threads.length === 0 ? (
         <p className="text-xs text-[var(--text-muted)]">No comments yet</p>
       ) : (
-        sorted.map((c) => (
-          <CommentItem key={c.id} comment={c} ctx={ctx} />
+        threads.map(({ root, replies }) => (
+          <div key={root.id} className="space-y-2">
+            <CommentItem
+              comment={root}
+              ctx={ctx}
+              hasReplies={replies.length > 0}
+            />
+            {replies.length > 0 || replyingToId === root.id ? (
+              <div className="ml-4 space-y-2 border-l border-[var(--border)] pl-3 sm:ml-6 sm:pl-4">
+                {replies.map((reply) => (
+                  <CommentItem key={reply.id} comment={reply} ctx={ctx} />
+                ))}
+                {ctx.profileId && replyingToId === root.id ? (
+                  <CommentComposer
+                    taskId={task.id}
+                    parentCommentId={root.id}
+                    ctx={ctx}
+                    autoFocus
+                    placeholder="Write a reply... Use @ to mention"
+                    submitLabel="Reply"
+                    onCancel={() => setReplyingToId(null)}
+                    onSubmitted={() => setReplyingToId(null)}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {ctx.profileId && replyingToId !== root.id ? (
+              <button
+                type="button"
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-[color-mix(in_srgb,var(--text)_22%,transparent)] px-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
+                onClick={() => {
+                  setRootComposerOpen(false);
+                  setReplyingToId(root.id);
+                }}
+              >
+                <Reply size={13} strokeWidth={1.75} />
+                Reply
+              </button>
+            ) : null}
+          </div>
         ))
       )}
       {ctx.profileId ? (
-        replying ? (
-          <div className="space-y-2.5">
-            <SimpleRichTextEditor
-              ref={editorRef}
-              autoFocus
-              value={draft}
-              onChange={updateDraft}
-              placeholder="Add a comment... Use @ to mention"
-              mentionPeople={ctx.mentionPeople}
-              enableAttachments={ctx.mode === "supabase"}
-              attachmentEntityType="comment"
-              attachmentEntityId={draftCommentId}
-              isDemo={ctx.mode === "demo"}
-              onAttachmentError={ctx.onAttachmentError}
-              onFileAttachmentsChange={(items) =>
-                setFileAttachmentCount(items.length)
-              }
-            />
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="h-7 cursor-pointer rounded-md bg-[var(--accent)] px-3 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={saving}
-                onClick={() => void submitReply()}
-              >
-                {saving ? "Saving…" : "Add comment"}
-              </button>
-              <button
-                type="button"
-                className="h-7 cursor-pointer rounded-md border border-[var(--border)] px-3 text-xs text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
-                onClick={cancelReply}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
+        rootComposerOpen ? (
+          <CommentComposer
+            taskId={task.id}
+            ctx={ctx}
+            autoFocus
+            placeholder="Add a comment... Use @ to mention"
+            submitLabel="Add comment"
+            onCancel={() => setRootComposerOpen(false)}
+            onSubmitted={() => setRootComposerOpen(false)}
+          />
         ) : (
           <button
             type="button"
             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-[color-mix(in_srgb,var(--text)_22%,transparent)] px-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
-            onClick={() => setReplying(true)}
+            onClick={() => {
+              setReplyingToId(null);
+              setRootComposerOpen(true);
+            }}
           >
             <Reply size={13} strokeWidth={1.75} />
-            {sorted.length === 0 ? "Add comment" : "Reply"}
+            Add comment
           </button>
         )
       ) : null}
@@ -6173,9 +6280,12 @@ function CommentThread({
 function CommentItem({
   comment,
   ctx,
+  hasReplies = false,
 }: {
   comment: TaskComment;
   ctx: BoardCtx;
+  /** When deleting a root, warn that nested replies cascade-delete. */
+  hasReplies?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(comment.body);
@@ -6421,7 +6531,11 @@ function CommentItem({
       {confirmDelete ? (
         <ConfirmDialog
           title="Delete comment?"
-          message="Delete this comment? This can't be undone."
+          message={
+            hasReplies
+              ? "Delete this comment and its replies? This can't be undone."
+              : "Delete this comment? This can't be undone."
+          }
           confirmLabel="Delete"
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {

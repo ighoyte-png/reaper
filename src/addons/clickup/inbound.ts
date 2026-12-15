@@ -328,6 +328,75 @@ function commentIdFromHistory(
   return null;
 }
 
+/** Convert a listed ClickUp comment (task or threaded) into Reaper HTML/body. */
+export function notesHtmlFromListedClickUpComment(
+  listed: Pick<
+    cu.ClickUpListedComment,
+    "comment" | "comment_text" | "text_content"
+  >,
+): string {
+  const parts = listed.comment;
+  if (Array.isArray(parts) && parts.length > 0) {
+    const typed = parts as ClickUpInboundCommentPart[];
+    if (hasRichClickUpCommentParts(typed)) {
+      const html = clickUpCommentBlocksToNotesHtml(typed);
+      if (html.trim()) return html;
+    }
+    const joined = typed
+      .map((part) =>
+        typeof part === "string" ? part : String(part?.text ?? ""),
+      )
+      .join("")
+      .trim();
+    if (joined) return joined;
+  }
+  return String(listed.text_content ?? listed.comment_text ?? "").trim();
+}
+
+/**
+ * Pure mapping used by inbound hydration tests: a threaded ClickUp reply
+ * becomes a Reaper comment with `parent_comment_id` set to the Reaper root.
+ */
+export function mapThreadedReplyToReaperFields(args: {
+  listed: cu.ClickUpListedComment;
+  reaperTaskId: string;
+  reaperParentCommentId: string;
+  organizationId: string;
+  authorProfileId: string | null;
+  commentId?: string;
+}): {
+  id: string;
+  organization_id: string;
+  task_id: string;
+  parent_comment_id: string;
+  author_profile_id: string | null;
+  body: string;
+  created_at: string;
+} {
+  const body = notesHtmlFromListedClickUpComment(args.listed);
+  const dateMs =
+    args.listed.date != null ? Number(args.listed.date) : Number.NaN;
+  const created_at = Number.isFinite(dateMs)
+    ? new Date(dateMs).toISOString()
+    : new Date().toISOString();
+  return {
+    id: args.commentId ?? crypto.randomUUID(),
+    organization_id: args.organizationId,
+    task_id: args.reaperTaskId,
+    parent_comment_id: args.reaperParentCommentId,
+    author_profile_id: args.authorProfileId,
+    body,
+    created_at,
+  };
+}
+
+/** Whether outbound create should use `/comment/{id}/reply` vs task `/comment`. */
+export function shouldCreateThreadedClickUpComment(
+  parentCommentId: string | null | undefined,
+): boolean {
+  return Boolean(parentCommentId?.trim());
+}
+
 /** Normalize webhook endpoint for equality checks (trailing slash). */
 export function normalizeWebhookEndpoint(url: string): string {
   return String(url ?? "").trim().replace(/\/$/, "");
@@ -1145,6 +1214,32 @@ function commentMarkedDeleted(
 }
 
 /**
+ * Collect live ClickUp comment ids for a task, including threaded replies.
+ * Task comment list omits nested bodies; replies come from GET /comment/{id}/reply.
+ */
+export async function collectLiveClickUpCommentIds(args: {
+  auth: ClickUpAuth;
+  clickUpTaskId: string;
+}): Promise<Set<string>> {
+  const live = await cu.listTaskComments(args.auth, args.clickUpTaskId);
+  const liveIds = new Set(live.map((c) => c.id));
+  for (const root of live) {
+    const replyCount = root.reply_count ?? 0;
+    if (replyCount <= 0) continue;
+    try {
+      const replies = await cu.listThreadedComments(args.auth, root.id);
+      for (const reply of replies) {
+        liveIds.add(reply.id);
+      }
+    } catch (e) {
+      if (isNotFoundClickUpError(e)) continue;
+      throw e;
+    }
+  }
+  return liveIds;
+}
+
+/**
  * ClickUp has no taskCommentDeleted webhook. Remove Reaper comments whose
  * ClickUp ids are no longer on the task (opportunistic reconcile).
  */
@@ -1161,8 +1256,7 @@ export async function pruneCommentsDeletedInClickUp(args: {
   const auth = args.auth ?? (await resolveOrgClickUpAuth(admin, orgId));
   let liveIds: Set<string>;
   try {
-    const live = await cu.listTaskComments(auth, clickUpTaskId);
-    liveIds = new Set(live.map((c) => c.id));
+    liveIds = await collectLiveClickUpCommentIds({ auth, clickUpTaskId });
   } catch (e) {
     if (isNotFoundClickUpError(e)) return 0;
     throw e;
@@ -1234,6 +1328,166 @@ export async function pruneCommentsDeletedInClickUpForReaperTask(args: {
     orgId: args.orgId,
     clickUpTaskId,
   });
+}
+
+/**
+ * After top-level comment sync, pull one-level replies for each linked root
+ * and upsert them with `parent_comment_id` pointing at the Reaper root.
+ */
+export async function hydrateThreadedRepliesForTask(args: {
+  admin: SupabaseClient;
+  orgId: string;
+  clickUpTaskId: string;
+  auth?: ClickUpAuth;
+}): Promise<number> {
+  const { admin, orgId, clickUpTaskId } = args;
+  const taskLink = await getLinkByClickUpId(admin, orgId, "task", clickUpTaskId);
+  if (!taskLink) return 0;
+
+  const { data: task } = await admin
+    .from("tasks")
+    .select("id, project_id")
+    .eq("id", taskLink.reaper_id)
+    .maybeSingle();
+  if (!task) return 0;
+  if (!(await projectSyncEnabled(admin, orgId, task.project_id as string))) {
+    return 0;
+  }
+
+  const auth = args.auth ?? (await resolveOrgClickUpAuth(admin, orgId));
+  let roots: cu.ClickUpListedComment[];
+  try {
+    roots = await cu.listTaskComments(auth, clickUpTaskId);
+  } catch (e) {
+    if (isNotFoundClickUpError(e)) return 0;
+    throw e;
+  }
+
+  let applied = 0;
+  for (const root of roots) {
+    const replyCount = root.reply_count ?? 0;
+    if (replyCount <= 0) continue;
+
+    const rootLink = await getLinkByClickUpId(
+      admin,
+      orgId,
+      "comment",
+      root.id,
+    );
+    if (!rootLink) continue;
+
+    let replies: cu.ClickUpListedComment[];
+    try {
+      replies = await cu.listThreadedComments(auth, root.id);
+    } catch (e) {
+      if (isNotFoundClickUpError(e)) continue;
+      throw e;
+    }
+
+    for (const reply of replies) {
+      const body = notesHtmlFromListedClickUpComment(reply);
+      if (!body.trim()) continue;
+
+      const existing = await getLinkByClickUpId(
+        admin,
+        orgId,
+        "comment",
+        reply.id,
+      );
+      const authorProfileId = await resolveProfileFromClickUpUser(
+        admin,
+        orgId,
+        reply.user?.id,
+        reply.user?.email,
+      );
+      const dateMs = reply.date != null ? Number(reply.date) : Number.NaN;
+      const createdAt = Number.isFinite(dateMs)
+        ? new Date(dateMs).toISOString()
+        : new Date().toISOString();
+
+      if (existing) {
+        const { data: comment } = await admin
+          .from("task_comments")
+          .select("id, body, parent_comment_id, author_profile_id")
+          .eq("id", existing.reaper_id)
+          .maybeSingle();
+        if (!comment) continue;
+        const sameBody =
+          normalizeDescription(notesToDescription(comment.body as string)) ===
+          normalizeDescription(body);
+        const parentOk =
+          String(comment.parent_comment_id ?? "") === rootLink.reaper_id;
+        if (sameBody && parentOk) {
+          if (!comment.author_profile_id && authorProfileId) {
+            await admin
+              .from("task_comments")
+              .update({ author_profile_id: authorProfileId })
+              .eq("id", comment.id);
+          }
+          continue;
+        }
+        await suppressOutbound(admin, orgId, "comment", existing.reaper_id, 45);
+        const { error } = await admin
+          .from("task_comments")
+          .update({
+            body,
+            parent_comment_id: rootLink.reaper_id,
+            updated_at: new Date().toISOString(),
+            ...(!comment.author_profile_id && authorProfileId
+              ? { author_profile_id: authorProfileId }
+              : {}),
+          })
+          .eq("id", existing.reaper_id);
+        if (error) throw new Error(error.message);
+        await setLink(admin, orgId, "comment", existing.reaper_id, reply.id, {
+          last_inbound_at: new Date().toISOString(),
+        });
+        applied += 1;
+        continue;
+      }
+
+      const commentId = crypto.randomUUID();
+      const claim = await tryClaimLink(
+        admin,
+        orgId,
+        "comment",
+        commentId,
+        reply.id,
+        {
+          last_inbound_at: new Date().toISOString(),
+          last_pushed_at: new Date().toISOString(),
+        },
+      );
+      if (claim === "exists") continue;
+
+      await suppressOutbound(admin, orgId, "comment", commentId, 45);
+      const { error } = await admin.from("task_comments").insert({
+        id: commentId,
+        organization_id: orgId,
+        task_id: task.id,
+        parent_comment_id: rootLink.reaper_id,
+        author_profile_id: authorProfileId,
+        body,
+        created_at: createdAt,
+      });
+      if (error) {
+        await deleteLink(admin, orgId, "comment", commentId);
+        throw new Error(error.message);
+      }
+      applied += 1;
+    }
+  }
+
+  if (applied > 0) {
+    const projectId =
+      task && typeof task.project_id === "string" ? task.project_id : null;
+    void broadcastOrgInvalidate(
+      orgId,
+      ["task_comments", "task_thread_unreads", "notifications"],
+      projectId ? { projectIds: [projectId] } : undefined,
+    );
+  }
+  return applied;
 }
 
 async function applyCommentInbound(args: {
@@ -1520,6 +1774,18 @@ export async function applyInboundEvent(args: {
         isUpdate: eventName === "taskCommentUpdated",
       });
       if (r === "applied") any = true;
+    }
+    // Nested replies are not embedded in task comment list / webhooks — hydrate.
+    try {
+      const hydrated = await hydrateThreadedRepliesForTask({
+        admin,
+        orgId,
+        clickUpTaskId: taskId,
+        auth,
+      });
+      if (hydrated > 0) any = true;
+    } catch {
+      /* non-fatal — next open/event will retry */
     }
     // ClickUp has no comment-deleted event; reconcile against live comments.
     try {

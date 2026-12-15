@@ -435,18 +435,83 @@ export async function getTask(
   );
 }
 
+export type ClickUpListedComment = {
+  id: string;
+  reply_count?: number;
+  comment_text?: string;
+  text_content?: string;
+  comment?: unknown[];
+  date?: string | number;
+  user?: { id?: number | string; email?: string; username?: string };
+};
+
+function mapListedComments(
+  comments: {
+    id?: string | number;
+    reply_count?: number;
+    comment_text?: string;
+    text_content?: string;
+    comment?: unknown[];
+    date?: string | number;
+    user?: { id?: number | string; email?: string; username?: string };
+  }[],
+): ClickUpListedComment[] {
+  return comments
+    .map((c) => {
+      const id = String(c.id ?? "").trim();
+      if (!id) return null;
+      const replyCount =
+        typeof c.reply_count === "number" && Number.isFinite(c.reply_count)
+          ? c.reply_count
+          : undefined;
+      return {
+        id,
+        reply_count: replyCount,
+        comment_text: c.comment_text,
+        text_content: c.text_content,
+        comment: Array.isArray(c.comment) ? c.comment : undefined,
+        date: c.date,
+        user: c.user,
+      } satisfies ClickUpListedComment;
+    })
+    .filter((c): c is ClickUpListedComment => c != null);
+}
+
 export async function listTaskComments(
   auth: ClickUpAuth,
   taskId: string,
-): Promise<{ id: string }[]> {
-  const data = await cuFetch<{ comments?: { id?: string | number }[] }>(
-    auth,
-    `/task/${encodeURIComponent(taskId)}/comment`,
-  );
-  return (data.comments ?? [])
-    .map((c) => String(c.id ?? "").trim())
-    .filter(Boolean)
-    .map((id) => ({ id }));
+): Promise<ClickUpListedComment[]> {
+  const data = await cuFetch<{
+    comments?: {
+      id?: string | number;
+      reply_count?: number;
+      comment_text?: string;
+      text_content?: string;
+      comment?: unknown[];
+      date?: string | number;
+      user?: { id?: number | string; email?: string; username?: string };
+    }[];
+  }>(auth, `/task/${encodeURIComponent(taskId)}/comment`);
+  return mapListedComments(data.comments ?? []);
+}
+
+/** One-level replies under a ClickUp comment (`GET /comment/{id}/reply`). */
+export async function listThreadedComments(
+  auth: ClickUpAuth,
+  commentId: string,
+): Promise<ClickUpListedComment[]> {
+  const data = await cuFetch<{
+    comments?: {
+      id?: string | number;
+      reply_count?: number;
+      comment_text?: string;
+      text_content?: string;
+      comment?: unknown[];
+      date?: string | number;
+      user?: { id?: number | string; email?: string; username?: string };
+    }[];
+  }>(auth, `/comment/${encodeURIComponent(commentId)}/reply`);
+  return mapListedComments(data.comments ?? []);
 }
 
 export type ClickUpCommentAttributes = {
@@ -489,6 +554,22 @@ export async function createTaskComment(
     method: "POST",
     body: serializeCommentBody(comment),
   });
+}
+
+/** Create a reply under a root ClickUp comment (`POST /comment/{id}/reply`). */
+export async function createThreadedComment(
+  auth: ClickUpAuth,
+  parentCommentId: string,
+  comment: ClickUpCommentInput,
+): Promise<{ id: string }> {
+  return cuFetch<{ id: string }>(
+    auth,
+    `/comment/${encodeURIComponent(parentCommentId)}/reply`,
+    {
+      method: "POST",
+      body: serializeCommentBody(comment),
+    },
+  );
 }
 
 export async function updateTaskComment(

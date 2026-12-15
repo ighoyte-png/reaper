@@ -6422,8 +6422,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
       },
       upsertTaskComment: (comment) => {
+        const parentCommentId =
+          typeof comment.parent_comment_id === "string"
+            ? comment.parent_comment_id.trim() || null
+            : null;
+        if (parentCommentId) {
+          const parent = state.task_comments.find(
+            (c) => c.id === parentCommentId,
+          );
+          if (!parent || parent.task_id !== comment.task_id) {
+            console.warn("upsertTaskComment: invalid parent comment");
+            return;
+          }
+          if (parent.parent_comment_id) {
+            console.warn(
+              "upsertTaskComment: cannot reply to a reply (one-level threads)",
+            );
+            return;
+          }
+        }
         const row = {
           ...withOrg(comment),
+          parent_comment_id: parentCommentId,
           mentioned_person_ids: Array.isArray(comment.mentioned_person_ids)
             ? comment.mentioned_person_ids
             : [],
@@ -6438,12 +6458,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
           ? (state.people.find((p) => p.profile_id === row.author_profile_id) ??
             null)
           : null;
+        const parentAuthorPerson = (() => {
+          if (!parentCommentId) return null;
+          const parent = state.task_comments.find(
+            (c) => c.id === parentCommentId,
+          );
+          if (!parent?.author_profile_id) return null;
+          return (
+            state.people.find(
+              (p) => p.profile_id === parent.author_profile_id,
+            ) ?? null
+          );
+        })();
         let isNewComment = false;
         let newlyMentionedForBroadcast: string[] = [];
         patch((prev) => {
           const existing = prev.task_comments.find((c) => c.id === row.id);
           const next: TaskComment = {
             ...row,
+            parent_comment_id: parentCommentId,
             reactions: Array.isArray(comment.reactions)
               ? comment.reactions
               : (existing?.reactions ?? []),
@@ -6513,6 +6546,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
               )) {
                 addThreadUnread(person_id);
               }
+              if (
+                parentAuthorPerson &&
+                parentAuthorPerson.id !== authorPerson.id
+              ) {
+                addThreadUnread(parentAuthorPerson.id);
+              }
             } else {
               for (const person_id of taskThreadMentionNotifyPersonIds(
                 next.mentioned_person_ids,
@@ -6550,14 +6589,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
             ),
             row,
           ];
-          const notifyIds = taskThreadNotifyPersonIds(
-            task,
-            authorPerson.id,
-            state.people,
-            project,
-            commentsForNotify,
-            state.project_members,
-          );
+          const notifyIds = [
+            ...taskThreadNotifyPersonIds(
+              task,
+              authorPerson.id,
+              state.people,
+              project,
+              commentsForNotify,
+              state.project_members,
+            ),
+          ];
+          if (
+            parentAuthorPerson &&
+            parentAuthorPerson.id !== authorPerson.id &&
+            !notifyIds.includes(parentAuthorPerson.id)
+          ) {
+            notifyIds.push(parentAuthorPerson.id);
+          }
           if (notifyIds.length > 0) {
             const snippet = notesPlainText(row.body)
               .replace(/\s+/g, " ")

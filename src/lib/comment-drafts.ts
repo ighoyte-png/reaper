@@ -2,17 +2,25 @@ import { notesHasContent, stripPendingInlineImages } from "@/lib/notes-html";
 
 const PREFIX = "reaper-comment-draft:";
 
-function storageKey(profileId: string, taskId: string) {
-  return `${PREFIX}${profileId}:${taskId}`;
+function storageKey(
+  profileId: string,
+  taskId: string,
+  parentCommentId?: string | null,
+) {
+  const parent = parentCommentId?.trim() || "";
+  return parent
+    ? `${PREFIX}${profileId}:${taskId}:p:${parent}`
+    : `${PREFIX}${profileId}:${taskId}`;
 }
 
 export function readCommentDraft(
   profileId: string | null | undefined,
   taskId: string,
+  parentCommentId?: string | null,
 ): string {
   if (!profileId || typeof window === "undefined") return "";
   try {
-    return localStorage.getItem(storageKey(profileId, taskId)) ?? "";
+    return localStorage.getItem(storageKey(profileId, taskId, parentCommentId)) ?? "";
   } catch {
     return "";
   }
@@ -23,10 +31,11 @@ export function writeCommentDraft(
   profileId: string | null | undefined,
   taskId: string,
   html: string,
+  parentCommentId?: string | null,
 ): void {
   if (!profileId || typeof window === "undefined") return;
   try {
-    const key = storageKey(profileId, taskId);
+    const key = storageKey(profileId, taskId, parentCommentId);
     const persistable = stripPendingInlineImages(html);
     if (!notesHasContent(persistable)) {
       localStorage.removeItem(key);
@@ -41,10 +50,11 @@ export function writeCommentDraft(
 export function clearCommentDraft(
   profileId: string | null | undefined,
   taskId: string,
+  parentCommentId?: string | null,
 ): void {
   if (!profileId || typeof window === "undefined") return;
   try {
-    localStorage.removeItem(storageKey(profileId, taskId));
+    localStorage.removeItem(storageKey(profileId, taskId, parentCommentId));
   } catch {
     // ignore
   }
@@ -56,18 +66,23 @@ export function taskIdsWithCommentDrafts(
 ): string[] {
   if (!profileId || typeof window === "undefined") return [];
   const needle = `${PREFIX}${profileId}:`;
-  const ids: string[] = [];
+  const ids = new Set<string>();
   try {
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
       if (!key?.startsWith(needle)) continue;
-      const taskId = key.slice(needle.length);
+      const rest = key.slice(needle.length);
+      if (!rest) continue;
+      // Root: `${taskId}` or reply: `${taskId}:p:${parentId}`
+      const taskId = rest.includes(":p:")
+        ? rest.slice(0, rest.indexOf(":p:"))
+        : rest;
       if (!taskId) continue;
       const raw = localStorage.getItem(key);
-      if (notesHasContent(raw)) ids.push(taskId);
+      if (notesHasContent(raw)) ids.add(taskId);
     }
   } catch {
     return [];
   }
-  return ids;
+  return [...ids];
 }
