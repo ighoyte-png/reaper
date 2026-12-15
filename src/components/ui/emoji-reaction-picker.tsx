@@ -225,6 +225,8 @@ export function EmojiReactionPicker({
                   emoji.isActive && "bg-[var(--row-hover)]",
                 )}
                 {...props}
+                title={emoji.label}
+                aria-label={emoji.label}
               >
                 {emoji.emoji}
               </button>
