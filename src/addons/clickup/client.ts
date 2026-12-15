@@ -456,25 +456,25 @@ function mapListedComments(
     user?: { id?: number | string; email?: string; username?: string };
   }[],
 ): ClickUpListedComment[] {
-  return comments
-    .map((c) => {
-      const id = String(c.id ?? "").trim();
-      if (!id) return null;
-      const replyCount =
-        typeof c.reply_count === "number" && Number.isFinite(c.reply_count)
-          ? c.reply_count
-          : undefined;
-      return {
-        id,
-        reply_count: replyCount,
-        comment_text: c.comment_text,
-        text_content: c.text_content,
-        comment: Array.isArray(c.comment) ? c.comment : undefined,
-        date: c.date,
-        user: c.user,
-      } satisfies ClickUpListedComment;
-    })
-    .filter((c): c is ClickUpListedComment => c != null);
+  const out: ClickUpListedComment[] = [];
+  for (const c of comments) {
+    const id = String(c.id ?? "").trim();
+    if (!id) continue;
+    const replyCount =
+      typeof c.reply_count === "number" && Number.isFinite(c.reply_count)
+        ? c.reply_count
+        : undefined;
+    out.push({
+      id,
+      reply_count: replyCount,
+      comment_text: c.comment_text,
+      text_content: c.text_content,
+      comment: Array.isArray(c.comment) ? c.comment : undefined,
+      date: c.date,
+      user: c.user,
+    });
+  }
+  return out;
 }
 
 export async function listTaskComments(
