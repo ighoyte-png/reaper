@@ -6251,7 +6251,9 @@ function CommentThread({
                 ctx={ctx}
                 hasReplies={replies.length > 0}
                 onReply={
-                  ctx.profileId ? () => startReply(root.id) : undefined
+                  ctx.profileId && replies.length === 0
+                    ? () => startReply(root.id)
+                    : undefined
                 }
               />
               {replies.length > 0 ? (
@@ -6272,13 +6274,13 @@ function CommentThread({
               ) : null}
               {showReplies ? (
                 <div className="ml-4 space-y-2 border-l border-[var(--border)] pl-3 sm:ml-6 sm:pl-4">
-                  {replies.map((reply) => (
+                  {replies.map((reply, index) => (
                     <CommentItem
                       key={reply.id}
                       comment={reply}
                       ctx={ctx}
                       onReply={
-                        ctx.profileId
+                        ctx.profileId && index === replies.length - 1
                           ? () => startReply(root.id)
                           : undefined
                       }
