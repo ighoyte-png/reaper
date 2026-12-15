@@ -6273,7 +6273,16 @@ function CommentThread({
               {showReplies ? (
                 <div className="ml-4 space-y-2 border-l border-[var(--border)] pl-3 sm:ml-6 sm:pl-4">
                   {replies.map((reply) => (
-                    <CommentItem key={reply.id} comment={reply} ctx={ctx} />
+                    <CommentItem
+                      key={reply.id}
+                      comment={reply}
+                      ctx={ctx}
+                      onReply={
+                        ctx.profileId
+                          ? () => startReply(root.id)
+                          : undefined
+                      }
+                    />
                   ))}
                   {ctx.profileId && replyingToId === root.id ? (
                     <CommentComposer
@@ -6332,7 +6341,7 @@ function CommentItem({
   ctx: BoardCtx;
   /** When deleting a root, warn that nested replies cascade-delete. */
   hasReplies?: boolean;
-  /** Root comments only — opens the nested reply composer. */
+  /** Opens the thread reply composer (always under the root — one-level nesting). */
   onReply?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
