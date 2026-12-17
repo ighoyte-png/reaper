@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  progressTodayMarkerValue,
   progressTodaySplitX,
   progressWeekLineSegmentBounds,
   progressWeekSegmentEndpoints,
@@ -122,5 +123,50 @@ describe("progressWeekSegmentEndpoints", () => {
       startIdx: 0,
       endIdx: 0,
     });
+  });
+});
+
+describe("progressTodayMarkerValue", () => {
+  it("stacks baseline + internal and ignores Budget Burn total that includes contractor", () => {
+    const contractorBaseline = 800;
+    const internalUsedThroughToday = 875;
+    const todayAnchorValue = contractorBaseline + internalUsedThroughToday; // burn.used
+    expect(
+      progressTodayMarkerValue({
+        contractorBaseline,
+        internalUsedThroughToday,
+        todayAnchorValue,
+        frac: 0.5,
+      }),
+    ).toBe(contractorBaseline + internalUsedThroughToday);
+    expect(
+      progressTodayMarkerValue({
+        contractorBaseline,
+        internalUsedThroughToday,
+        todayAnchorValue,
+        frac: 0.5,
+      }),
+    ).not.toBe(contractorBaseline + todayAnchorValue);
+  });
+
+  it("equals internal used when there is no contractor baseline", () => {
+    expect(
+      progressTodayMarkerValue({
+        contractorBaseline: 0,
+        internalUsedThroughToday: 1200,
+        todayAnchorValue: 1200,
+      }),
+    ).toBe(1200);
+  });
+
+  it("does not scale Y by day fraction", () => {
+    const base = {
+      contractorBaseline: 100,
+      internalUsedThroughToday: 50,
+      todayAnchorValue: 150,
+    };
+    expect(progressTodayMarkerValue({ ...base, frac: 0 })).toBe(150);
+    expect(progressTodayMarkerValue({ ...base, frac: 0.3 })).toBe(150);
+    expect(progressTodayMarkerValue({ ...base, frac: 1 })).toBe(150);
   });
 });

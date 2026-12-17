@@ -90,6 +90,31 @@ export function progressTodaySplitX(args: {
   };
 }
 
+/**
+ * Y value for the orange Today marker / path handoff on the progress line.
+ *
+ * Display stack is `contractorBaseline + internalUsedThroughToday` (same as
+ * the blue series). Budget Burn `todayAnchorValue` already includes contractor
+ * used and is for hover totals only — never add it on top of the baseline.
+ * Day `frac` affects X only; through-today spend is absolute on Y.
+ */
+export function progressTodayMarkerValue(args: {
+  contractorBaseline: number;
+  /** Internal cumulative used through today (weekly series “used” at current week). */
+  internalUsedThroughToday: number;
+  /**
+   * Budget Burn used (internal + contractor). Accepted so callers can pass the
+   * hover total; intentionally ignored for marker Y to avoid double-counting.
+   */
+  todayAnchorValue?: number | null;
+  /** Day fraction along the week band. Accepted for API clarity; ignored for Y. */
+  frac?: number;
+}): number {
+  void args.todayAnchorValue;
+  void args.frac;
+  return args.contractorBaseline + args.internalUsedThroughToday;
+}
+
 /** Vertex indices at each end of the progress line segment for week `index`. */
 export function progressWeekSegmentEndpoints(
   index: number,

@@ -13,6 +13,7 @@ import {
   CHART_LINE_STROKE_WIDTH,
   CHART_TARGET_STROKE,
   CHART_TODAY_COLOR,
+  progressTodayMarkerValue,
   progressTodaySplitX,
   progressWeekLineSegmentBounds,
   progressWeekSegmentEndpoints,
@@ -512,11 +513,14 @@ function ProgressLineChart({
     const { frac, todayX, weekEndX: x1 } = split;
     const x0 = seg.x;
     const vStart = idx > 0 ? valueAt(idx - 1) : contractorBaseline;
-    const vToday =
-      todayAnchorValue != null
-        ? contractorBaseline + todayAnchorValue
-        : valueAt(idx);
-    const todayV = vStart + (vToday - vStart) * frac;
+    // todayAnchorValue is Budget Burn used (includes contractor) — hover only.
+    // Marker/path Y must match the stacked series: baseline + internal.
+    const todayV = progressTodayMarkerValue({
+      contractorBaseline,
+      internalUsedThroughToday: internalValueAt(idx),
+      todayAnchorValue,
+      frac,
+    });
     const todayY = yAt(todayV);
     const vPlannedWeek = plannedValueAt(idx);
     return {
