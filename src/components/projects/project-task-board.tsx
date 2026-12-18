@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   DndContext,
@@ -6658,9 +6659,60 @@ function CommentReactions({
 }) {
   const { state } = useData();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [pickerPos, setPickerPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
   const canReact = Boolean(ctx.profileId) && !ctx.readOnly;
   const reactions = comment.reactions ?? [];
   const customEmojis = state.organization_emojis ?? [];
+
+  useLayoutEffect(() => {
+    if (!pickerOpen) {
+      setPickerPos(null);
+      return;
+    }
+    const PICKER_WIDTH = 312;
+    const PICKER_HEIGHT = 340;
+    const GAP = 4;
+    const MARGIN = 8;
+
+    function updatePosition() {
+      const el = triggerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const spaceAbove = rect.top - GAP - MARGIN;
+      const spaceBelow = window.innerHeight - rect.bottom - GAP - MARGIN;
+      const openAbove =
+        spaceAbove >= PICKER_HEIGHT || spaceAbove >= spaceBelow;
+      const rawTop = openAbove
+        ? rect.top - PICKER_HEIGHT - GAP
+        : rect.bottom + GAP;
+      const maxTop = Math.max(MARGIN, window.innerHeight - PICKER_HEIGHT - MARGIN);
+      const top = Math.min(Math.max(MARGIN, rawTop), maxTop);
+      const maxLeft = Math.max(MARGIN, window.innerWidth - PICKER_WIDTH - MARGIN);
+      const left = Math.min(Math.max(MARGIN, rect.left), maxLeft);
+      setPickerPos({ top, left });
+    }
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [pickerOpen]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setPickerOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pickerOpen]);
 
   const customByName = useMemo(() => {
     const map = new Map<string, { name: string; src: string }>();
@@ -6730,6 +6782,7 @@ function CommentReactions({
       {canReact ? (
         <div className="relative">
           <button
+            ref={triggerRef}
             type="button"
             className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text)]"
             aria-label="Add reaction"
@@ -6739,25 +6792,31 @@ function CommentReactions({
           >
             <SmilePlus size={14} strokeWidth={1.75} />
           </button>
-          {pickerOpen ? (
-            <>
-              <button
-                type="button"
-                className="fixed inset-0 z-20 cursor-default"
-                aria-label="Close reaction picker"
-                onClick={() => setPickerOpen(false)}
-              />
-              <div className="absolute bottom-full left-0 z-30 mb-1">
-                <EmojiReactionPicker
-                  customEmojis={customEmojis}
-                  onSelect={(emoji) => {
-                    ctx.toggleReaction(comment.id, emoji);
-                    setPickerOpen(false);
-                  }}
-                />
-              </div>
-            </>
-          ) : null}
+          {pickerOpen && pickerPos && typeof document !== "undefined"
+            ? createPortal(
+                <>
+                  <button
+                    type="button"
+                    className="fixed inset-0 z-[70] cursor-default"
+                    aria-label="Close reaction picker"
+                    onClick={() => setPickerOpen(false)}
+                  />
+                  <div
+                    className="fixed z-[71]"
+                    style={{ top: pickerPos.top, left: pickerPos.left }}
+                  >
+                    <EmojiReactionPicker
+                      customEmojis={customEmojis}
+                      onSelect={(emoji) => {
+                        ctx.toggleReaction(comment.id, emoji);
+                        setPickerOpen(false);
+                      }}
+                    />
+                  </div>
+                </>,
+                document.body,
+              )
+            : null}
         </div>
       ) : null}
     </div>
